@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# extract — unpack an archive into the working directory, safely (SPEC §21.3).
+#
+#   extract archive.tar.gz [archive...]   unpack into the working directory
+#   extract --subdir archive.tar.gz       unpack into ./archive/ regardless
+#
+# Four rules, each of which exists because the usual one-liner version of this
+# function breaks it:
+#
+#   Unknown formats are refused, not guessed. Guessing runs the wrong tool on a
+#   file whose contents you have not seen.
+#
+#   A missing decompressor is named, not hit. `tar --lz4` on a box without lz4
+#   fails somewhere inside tar, with tar's vocabulary rather than the name of
+#   the package you are missing.
+#
+#   Every archive is unpacked into a staging directory first, and its shape is
+#   read from what came out rather than from a format-specific listing parser.
+#   An archive whose contents are a single top-level entry lands in the working
+#   directory as that entry; one with several gets a wrapper named after the
+#   archive, because fifty files sprayed into $PWD (a "tar bomb") cannot be
+#   distinguished from the good case until it is too late to matter.
+#
+#   Nothing is overwritten. If the name the archive wants is already taken, this
+#   stops and the working directory is left exactly as it was found.
+
+set -uo pipefail
+
+staging=''
+cleanup() {
+    [[ -n $staging && -d $staging ]] && rm -rf -- "$staging"
+    staging=''
+}
+trap cleanup EXIT INT TERM
+
+usage() {
+    cat >&2 <<'EOF'
+usage: extract [--subdir] <archive> [archive...]
+
+  -s, --subdir   always unpack into ./<archive-name>/, even when the archive
+                 holds a single top-level entry
+  -h, --help     this message
+EOF
+}
+
+# Which unpacker handles this name. Prints a token; fails on anything it does
+# not recognize. Matching is on the name, not on file(1): a mislabeled archive
+# is a thing to notice, not a thing to route around silently.
+classify() {
+    case ${1,,} in
+    *.tar.gz | *.tgz) printf 'tar:-z' ;;
+    *.tar.bz2 | *.tbz | *.tbz2) printf 'tar:-j' ;;
+    *.tar.xz | *.txz | *.tar.lzma) printf 'tar:-J' ;;
+    *.tar.zst | *.tzst) printf 'tar:--zstd' ;;
+    *.tar.lz4) printf 'tar:--lz4' ;;
+    *.tar) printf 'tar:' ;;
+    *.zip | *.jar | *.war | *.whl | *.egg | *.xpi) printf 'zip' ;;
+    *.7z) printf '7z' ;;
+    # Same unpacker, but a disk image's top level is a filesystem, not a
+    # project — see always_wrap.
+    *.iso | *.cab | *.msi) printf 'image' ;;
+    *.rar) printf 'rar' ;;
+    *.gz) printf 'raw:gzip' ;;
+    *.bz2) printf 'raw:bzip2' ;;
+    *.xz | *.lzma) printf 'raw:xz' ;;
+    *.zst) printf 'raw:zstd' ;;
+    *.z) printf 'raw:gzip' ;;
+    *.deb) printf 'deb' ;;
+    *.rpm) printf 'rpm' ;;
+    *) return 1 ;;
+    esac
+}
+
+# Formats whose top level is a filesystem root rather than a project. A .rpm
+# holding one `usr` gets a wrapper anyway: the single-entry rule is there to
+# avoid ./foo/foo, and ./usr is not a name anybody wanted in their working
+# directory.
+always_wrap() {
+    case $1 in
+    deb | rpm | image) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
+# Report the first missing command, with the package that provides it, rather
+# than letting the unpacker fail in its own vocabulary three layers down. Each
+# argument is `command:package`; any one of them present is enough.
+need() {
+    local spec cmd pkg
+    for spec in "$@"; do
+        cmd=${spec%%:*}
+        command -v "$cmd" >/dev/null 2>&1 && return 0
+    done
+    cmd=${1%%:*} pkg=${1#*:}
+    printf 'extract: %s is not installed (dnf install %s)\n' "$cmd" "$pkg" >&2
+    return 1
+}
+
+# foo.tar.gz -> foo, not foo.tar.
+wrapper_name() {
+    local b=$1
+    case ${b,,} in
+    *.tar.gz | *.tar.bz2 | *.tar.xz | *.tar.zst | *.tar.lz4 | *.tar.lzma)
+        b=${b%.*}
+        b=${b%.[Tt][Aa][Rr]}
+        ;;
+    *) b=${b%.*} ;;
+    esac
+    # A name with nothing to strip would collide with the archive itself.
+    [[ -z $b || $b == "$1" ]] && b="$1-extracted"
+    printf '%s' "$b"
+}
+
+subdir=0
+while (($# > 0)); do
+    case $1 in
+    -s | --subdir)
+        subdir=1
+        shift
+        ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    --)
+        shift
+        break
+        ;;
+    -*)
+        printf 'extract: unknown option: %s\n' "$1" >&2
+        usage
+        exit 2
+        ;;
+    *) break ;;
+    esac
+done
+
+if (($# == 0)); then
+    usage
+    exit 2
+fi
+
+status=0
+
+for archive in "$@"; do
+    if [[ ! -f $archive || ! -r $archive ]]; then
+        printf 'extract: cannot read %s\n' "$archive" >&2
+        status=1
+        continue
+    fi
+
+    base=$(basename -- "$archive")
+
+    # Decide how to unpack, and confirm the tool exists, BEFORE creating
+    # anything. The other order announces a destination and then refuses,
+    # leaving a directory and a misleading message behind.
+    if ! kind=$(classify "$base"); then
+        printf 'extract: unknown archive type: %s\n' "$archive" >&2
+        printf '         refusing to guess. Unpack it with the right tool by hand.\n' >&2
+        status=1
+        continue
+    fi
+
+    case $kind in
+    tar:*) need tar:tar ;;
+    zip) need unzip:unzip ;;
+    7z | image) need 7z:p7zip ;;
+    rar) need unar:unar unrar:unrar ;;
+    raw:*) need "${kind#raw:}:${kind#raw:}" ;;
+    deb) need ar:binutils ;;
+    rpm) need rpm2cpio:rpm cpio:cpio ;;
+    esac || {
+        status=1
+        continue
+    }
+    # tar's own subcommands for the compressed variants shell out, so the
+    # compressor has to be there too even though tar is what we call.
+    case $kind in
+    tar:-z) need gzip:gzip ;;
+    tar:-j) need bzip2:bzip2 ;;
+    tar:-J) need xz:xz ;;
+    tar:--zstd) need zstd:zstd ;;
+    tar:--lz4) need lz4:lz4 ;;
+    esac || {
+        status=1
+        continue
+    }
+
+    wrapper=$(wrapper_name "$base")
+
+    # In --subdir mode the destination is known now, so refuse before doing the
+    # work rather than after.
+    if ((subdir)) && [[ -e $wrapper ]]; then
+        printf 'extract: ./%s already exists — refusing to unpack over it\n' "$wrapper" >&2
+        status=1
+        continue
+    fi
+
+    # Staging lives in the working directory so the final move is a rename on
+    # the same filesystem, not a second full copy of the unpacked bytes.
+    if ! staging=$(mktemp -d ./.extract-XXXXXXXX 2>/dev/null); then
+        printf 'extract: cannot create a staging directory in %s\n' "$PWD" >&2
+        status=1
+        continue
+    fi
+
+    src=$(readlink -f -- "$archive")
+
+    case $kind in
+    tar:) tar -xf "$src" -C "$staging" ;;
+    tar:*) tar "${kind#tar:}" -xf "$src" -C "$staging" ;;
+    # -o, not -n: staging is empty and ours, so the only thing an overwrite
+    # can mean here is a duplicate name inside the archive. -n would leave the
+    # second copy out and say nothing; without either, unzip stops to ask and
+    # a context-menu invocation hangs on a prompt nobody is watching.
+    zip) unzip -q -o -- "$src" -d "$staging" ;;
+    7z | image) 7z x -y -o"$staging" -- "$src" >/dev/null ;;
+    rar)
+        if command -v unar >/dev/null 2>&1; then
+            unar -q -D -f -o "$staging" -- "$src" >/dev/null
+        else
+            unrar x -y -- "$src" "$staging/" >/dev/null
+        fi
+        ;;
+    raw:*)
+        # A bare compressor has no member names: the output is one file, named
+        # by removing the extension.
+        inner=${base%.*}
+        [[ -z $inner || $inner == "$base" ]] && inner="$base.out"
+        "${kind#raw:}" -dc -- "$src" >"$staging/$inner"
+        ;;
+    deb) ar x "$src" --output "$staging" ;;
+    rpm) (cd -- "$staging" && rpm2cpio "$src" | cpio -idm --quiet) ;;
+    esac || {
+        printf 'extract: failed to unpack %s\n' "$archive" >&2
+        cleanup
+        status=1
+        continue
+    }
+
+    # -print0: a member name may contain a newline, and this is exactly the
+    # code path where believing otherwise moves the wrong file.
+    mapfile -t -d '' entries < <(find "$staging" -mindepth 1 -maxdepth 1 -printf '%f\0')
+
+    if ((${#entries[@]} == 0)); then
+        printf 'extract: %s unpacked to nothing\n' "$archive" >&2
+        cleanup
+        status=1
+        continue
+    fi
+
+    # One top-level entry is already the name the archive intended; wrapping it
+    # would only produce ./foo/foo. Several is a bomb, and gets the wrapper.
+    if ((subdir == 0)) && ((${#entries[@]} == 1)) && ! always_wrap "$kind"; then
+        target=${entries[0]}
+        if [[ -e $target ]]; then
+            printf 'extract: ./%s already exists — refusing to unpack over it\n' "$target" >&2
+            cleanup
+            status=1
+            continue
+        fi
+        if ! mv -- "$staging/$target" "./$target"; then
+            printf 'extract: could not move ./%s into place\n' "$target" >&2
+            cleanup
+            status=1
+            continue
+        fi
+        rmdir -- "$staging" 2>/dev/null
+        staging=''
+        [[ -d $target ]] && target="$target/"
+        printf 'extract: %s -> ./%s\n' "$archive" "$target"
+        continue
+    fi
+
+    # Re-check: --subdir already tested this, but an unpack is not instant and
+    # the name can be taken in between.
+    if [[ -e $wrapper ]]; then
+        printf 'extract: ./%s already exists — refusing to unpack over it\n' "$wrapper" >&2
+        cleanup
+        status=1
+        continue
+    fi
+    if ! mv -- "$staging" "./$wrapper"; then
+        printf 'extract: could not move ./%s into place\n' "$wrapper" >&2
+        cleanup
+        status=1
+        continue
+    fi
+    staging=''
+    if always_wrap "$kind"; then
+        reason="its top level is a filesystem, not a project"
+    elif ((${#entries[@]} == 1)); then
+        reason="asked for"
+    else
+        reason="${#entries[@]} top-level entries"
+    fi
+    printf 'extract: %s -> ./%s/ (%s)\n' "$archive" "$wrapper" "$reason"
+done
+
+exit "$status"

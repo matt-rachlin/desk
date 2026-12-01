@@ -1,0 +1,24 @@
+# shellcheck shell=bash
+# local.bash — machine-local overrides.
+#
+# Untracked, mode 0600, and sourced last before ble.sh attaches, so anything
+# set here wins over the rest of the configuration (SPEC §6).
+#
+# This file was seeded from local.bash.example on first install and is never
+# overwritten afterwards. Edit it freely.
+
+# --- ghost text timing -----------------------------------------------------
+# Default is 140 ms. Raise it to 220-300 ms on a slow network filesystem or in
+# a repository large enough that completion scans lag (SPEC §9.3).
+# bleopt complete_auto_delay=140
+
+# --- AI provider -----------------------------------------------------------
+# shell-ai reads its provider from ~/.config/terminal/ai.toml. Put a token in
+# that file (mode 0600), never here and never in Git.
+
+# --- per-host identity -----------------------------------------------------
+# Remote and privileged hosts should look different (SPEC §25.2).
+# export RP_HOST_CLASS=production
+
+# --- extra PATH ------------------------------------------------------------
+# PATH="$HOME/some/tool/bin:$PATH"

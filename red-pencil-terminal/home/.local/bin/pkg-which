@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# pkg-which — where does this command come from?
+#
+#   pkg-which <command>
+#
+# Answers in order of cost: shell builtin or function, then a file on PATH and
+# the package that owns it, then — only if nothing local matched, and only
+# after saying so — the repository metadata.
+#
+# The last step is why this is a command and not part of the
+# command-not-found handler. SPEC §21.4 forbids blocking on a package lookup
+# after every typo; asking for one explicitly is a different thing.
+
+set -uo pipefail
+
+cmd=${1:-}
+if [[ -z $cmd ]]; then
+    printf 'usage: pkg-which <command>\n' >&2
+    exit 2
+fi
+
+if [[ -t 1 ]]; then
+    DIM=$'\033[38;2;111;107;99m' BONE=$'\033[38;2;231;221;204m'
+    OCHRE=$'\033[38;2;196;154;86m' RESET=$'\033[0m'
+else
+    DIM='' BONE='' OCHRE='' RESET=''
+fi
+
+label() { printf '%s%-12s%s %s\n' "$DIM" "$1" "$RESET" "$2"; }
+
+# --- shell-level ------------------------------------------------------------
+kind=$(type -t "$cmd" 2>/dev/null || true)
+case $kind in
+alias)
+    label type alias
+    label expands "$(alias "$cmd" 2>/dev/null | sed "s/^alias $cmd=//")"
+    exit 0
+    ;;
+builtin | keyword)
+    label type "shell $kind"
+    label help "help $cmd"
+    exit 0
+    ;;
+function)
+    label type "shell function"
+    src=$(declare -F "$cmd" 2>/dev/null)
+    [[ -n $src ]] && label defined "$src"
+    exit 0
+    ;;
+esac
+
+# --- on PATH ---------------------------------------------------------------
+path=$(command -v "$cmd" 2>/dev/null || true)
+if [[ -n $path ]]; then
+    label type file
+    label path "$path"
+    real=$(readlink -f -- "$path" 2>/dev/null)
+    [[ $real != "$path" ]] && label resolves "$real"
+
+    # rpm prints "file ... is not owned by any package" on stdout and still
+    # exits nonzero, so the exit status is what decides, not the output.
+    if owner=$(rpm -qf --queryformat '%{NAME}-%{VERSION}-%{RELEASE}\n' "$real" 2>/dev/null) &&
+        [[ -n $owner ]]; then
+        label package "$owner"
+    else
+        case $real in
+        "$HOME"/.local/*) label package "not packaged — installed under $HOME" ;;
+        *) label package "not owned by any rpm" ;;
+        esac
+        # Components this project installs are recorded with their pin.
+        record="${RP_STATE:-$HOME/.local/state/terminal}/installed.tsv"
+        if [[ -r $record ]]; then
+            line=$(grep -m1 "^$cmd	" "$record" 2>/dev/null || true)
+            [[ -n $line ]] && label pinned "$(printf '%s' "$line" | cut -f2) (manifest.toml)"
+        fi
+    fi
+    exit 0
+fi
+
+# --- not installed ---------------------------------------------------------
+printf '%s%s is not on PATH.%s\n\n' "$BONE" "$cmd" "$RESET"
+
+# Near-misses first: they cost nothing and answer most typos.
+mapfile -t near < <(compgen -c 2>/dev/null | sort -u |
+    awk -v c="$cmd" 'length($0) >= length(c)-2 && length($0) <= length(c)+2 && index($0, substr(c,1,2)) == 1' |
+    head -8)
+if ((${#near[@]} > 0)); then
+    label "did you mean" "${near[*]}"
+    printf '\n'
+fi
+
+printf '%sQuerying repository metadata (this may hit the network).%s\n' "$OCHRE" "$RESET"
+if command -v dnf >/dev/null 2>&1; then
+    dnf -q provides "*/bin/$cmd" 2>/dev/null | head -20 ||
+        printf 'no package provides %s\n' "$cmd"
+else
+    printf 'dnf is not available on this system\n' >&2
+    exit 1
+fi

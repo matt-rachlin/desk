@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+
+# Rust
+target/
+
+# C++ / CMake
+build/
+dist/
+
+# Build outputs
+*.egg-info/
+
+# Editor / OS
+.idea/
+.vscode/
+.direnv/
+.DS_Store
+
+# Local secrets / env
+.env
+.env.*
+
+# Project-specific
+.worktrees/
+.claude/

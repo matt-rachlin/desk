@@ -1,0 +1,39 @@
+# sticky — configuration
+#
+# Every value below is the built-in default. Delete any line to keep the
+# default; an explicitly written value that is invalid is a startup error
+# rather than being silently replaced.
+
+[window]
+width = 420
+height = 300
+always_on_top = false
+
+[appearance]
+background = "#D4B013"
+foreground = "#000000"
+# "system" follows the desktop UI font via fontconfig. An explicit family
+# name (for example "IBM Plex Sans") is also accepted.
+font_family = "system"
+font_size = 16
+padding = 18
+line_spacing = 1.15
+
+[attention]
+enabled = true
+flash_interval_ms = 500
+acknowledge_on_primary_click = true
+
+[storage]
+autosave_delay_ms = 300
+
+[mcp]
+enabled = true
+transport = "stdio"
+# Start the graphical instance automatically when the MCP bridge finds it
+# is not running.
+auto_start_gui = true
+
+[limits]
+max_append_bytes = 65536
+max_note_bytes = 1048576

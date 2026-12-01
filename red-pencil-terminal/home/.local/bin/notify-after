@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# notify-after — run a command and say so when it finishes (SPEC §21.3, §24.3).
+#
+#   notify-after -- make -j8
+#   notify-after 60 -- ./long-thing
+#
+# The threshold defaults to 25 seconds. A notification only fires when the
+# command took longer than that AND the terminal is not focused: telling you
+# about something you are watching is noise.
+#
+# What the notification contains is deliberately narrow (SPEC §24.1): the
+# command's first word, whether it succeeded, how long it took, and the
+# basename of the directory. Not the full command line, which may carry a
+# token; not the output; not the environment.
+
+set -uo pipefail
+
+threshold=${RP_NOTIFY_AFTER:-25}
+if [[ ${1:-} =~ ^[0-9]+$ ]]; then
+    threshold=$1
+    shift
+fi
+[[ ${1:-} == -- ]] && shift
+
+if (($# == 0)); then
+    printf 'usage: notify-after [seconds] -- command [args...]\n' >&2
+    exit 2
+fi
+
+start=$EPOCHSECONDS
+"$@"
+status=$?
+elapsed=$((EPOCHSECONDS - start))
+
+((elapsed >= threshold)) || exit "$status"
+
+# Only the command word. `notify-after -- curl -H "Authorization: Bearer ..."`
+# must not put that header on the desktop.
+name=$(basename -- "$1")
+where=$(basename -- "$PWD")
+if ((status == 0)); then
+    title="$name finished"
+    urgency=normal
+else
+    title="$name failed ($status)"
+    urgency=critical
+fi
+body=$(printf '%dm%02ds in %s' $((elapsed / 60)) $((elapsed % 60)) "$where")
+
+# kitty's own notification when inside kitty — it knows which window asked and
+# can focus it — and the desktop's otherwise.
+if [[ -n ${KITTY_WINDOW_ID:-} ]] && command -v kitten >/dev/null 2>&1; then
+    kitten notify --urgency "$urgency" --app-name "terminal" "$title" "$body" >/dev/null 2>&1 ||
+        notify-send -u "$urgency" "$title" "$body" 2>/dev/null || true
+elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -u "$urgency" "$title" "$body" 2>/dev/null || true
+fi
+
+exit "$status"

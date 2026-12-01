@@ -1,0 +1,45 @@
+# sticky — task runner
+
+default: check
+
+# Full inner loop: format, build, test.
+check: fmt build test
+
+fmt:
+    cargo fmt
+
+build:
+    cargo build
+
+test:
+    cargo test
+
+release:
+    cargo build --release
+
+# Install the binary and desktop entry into ~/.local.
+#
+# Exec= is rewritten to the absolute install path rather than copied verbatim.
+# A desktop file is run by whatever launcher the user has, and that launcher
+# inherits its PATH from the session — which does not necessarily include
+# ~/.local/bin. A compositor started before ~/.config/environment.d was written
+# passes /usr/local/bin:/usr/bin to everything it spawns, and a bare
+# `Exec=sticky` then fails to resolve with no window and no error anywhere.
+# packaging/sticky.desktop keeps the portable form; only the installed copy is
+# pinned.
+install: release
+    install -Dm755 target/release/sticky ~/.local/bin/sticky
+    mkdir -p ~/.local/share/applications
+    sed "s|^Exec=sticky$|Exec=$HOME/.local/bin/sticky|" packaging/sticky.desktop \
+      > ~/.local/share/applications/sticky.desktop
+    chmod 644 ~/.local/share/applications/sticky.desktop
+    -update-desktop-database ~/.local/share/applications 2>/dev/null
+
+# Register with Claude Code.
+register:
+    claude mcp add sticky -- {{justfile_directory()}}/target/release/sticky --mcp
+
+# Run the window against a scratch config/state, leaving the real note alone.
+dev:
+    XDG_CONFIG_HOME=/tmp/sticky-dev/config XDG_STATE_HOME=/tmp/sticky-dev/state \
+      cargo run

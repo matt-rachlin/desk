@@ -1,0 +1,18 @@
+[package]
+name = "kgview"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "kgview"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.30"
+crossterm = "0.29"
+ratatui-image = { version = "10", default-features = false, features = ["crossterm", "image-defaults"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+notify = "8"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+libc = "0.2"

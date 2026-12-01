@@ -1,0 +1,174 @@
+# manifest.toml — pinned component set for the Red Pencil Terminal.
+#
+# SPEC §5.3: every component not supplied by Fedora's managed repositories is
+# pinned to a vetted version and verified by checksum before installation.
+# There is no `curl | sh` anywhere in this project. Upstream install scripts
+# were read as documentation only.
+#
+# Two sources exist:
+#   source = "fedora"   installed with dnf; Fedora signs and pins it for us,
+#                       so only a minimum version is asserted here
+#   source = "github"   fetched explicitly, checksum-verified, installed
+#                       atomically into ~/.local by install/install.sh
+#
+# `termctl doctor` compares this file against what is actually on disk and
+# reports drift. `termctl update` is the only thing that changes these pins.
+
+[meta]
+name = "red-pencil-terminal"
+spec = "red-pencil-terminal-spec.md"
+spec_version = "1.0"
+platform = "fedora-44-x86_64"
+
+# ---------------------------------------------------------------------------
+# Required components (SPEC §5.1)
+# ---------------------------------------------------------------------------
+
+[component.bash]
+source = "fedora"
+package = "bash"
+min_version = "5.2"
+role = "shell"
+
+[component.kitty]
+source = "fedora"
+package = "kitty"
+min_version = "0.42"
+role = "terminal"
+# Quick-access terminal and choose-files kittens both require >= 0.42.
+
+[component.blesh]
+source = "github"
+repo = "akinomyoga/ble.sh"
+# Pinned to the nightly build already present and validated on this machine.
+# The v0.4.0-devel3 tag predates it; devel4 carries the ble/complete/menu
+# fixes this configuration relies on.
+version = "0.4.0-devel4+32bb63d"
+install_path = "~/.local/share/blesh"
+entry = "ble.sh"
+role = "line-editor"
+preinstalled = true
+
+[component.atuin]
+source = "fedora"
+package = "atuin"
+min_version = "18.12"
+role = "history"
+
+[component.starship]
+source = "github"
+repo = "starship/starship"
+version = "v1.26.0"
+asset = "starship-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "321f0dd7af8340a5f2e6a8fec6538a04f617486f9ec70d878f91c09cd8deef22"
+install_path = "~/.local/bin/starship"
+role = "prompt"
+
+[component.bash-completion]
+source = "fedora"
+package = "bash-completion"
+role = "completion"
+
+[component.fzf]
+source = "fedora"
+package = "fzf"
+role = "fuzzy-selection"
+
+[component.zoxide]
+source = "fedora"
+package = "zoxide"
+role = "directory-ranking"
+
+[component.maple-mono-nf]
+source = "github"
+repo = "subframe7536/maple-font"
+version = "v7.9"
+asset = "MapleMono-NF.zip"
+sha256 = "59098b87c895d871635d37680e88000ae2b2b25b55428195b228ec589e35fb89"
+install_path = "~/.local/share/fonts/MapleMono-NF"
+role = "font"
+# Font binaries are installed into the user font directory and are never
+# committed to or distributed from this repository (SPEC §15.1).
+
+# ---------------------------------------------------------------------------
+# Recommended components (SPEC §5.2)
+# ---------------------------------------------------------------------------
+
+[component.carapace]
+source = "github"
+repo = "carapace-sh/carapace-bin"
+version = "v1.7.3"
+asset = "carapace-bin_1.7.3_linux_amd64.tar.gz"
+sha256 = "35ab52bfe7bdd8296d90c3687660bde80497599badde840ab615d2f421f5f053"
+install_path = "~/.local/bin/carapace"
+role = "supplemental-completion"
+optional = true
+
+[component.mise]
+source = "github"
+repo = "jdx/mise"
+version = "v2026.8.2"
+asset = "mise-v2026.8.2-linux-x64.tar.gz"
+sha256 = "febda574ac4e036bf91e1ef9d33ec5e24dbfad6839eb0defa6abc12125186b74"
+install_path = "~/.local/bin/mise"
+role = "runtime-versions"
+optional = true
+
+[component.direnv]
+source = "fedora"
+package = "direnv"
+role = "environment-activation"
+optional = true
+
+[component.yazi]
+source = "fedora"
+package = "yazi"
+role = "file-manager"
+optional = true
+
+[component.trash-cli]
+source = "fedora"
+package = "trash-cli"
+role = "safe-deletion"
+optional = true
+
+[component.hyperfine]
+source = "fedora"
+package = "hyperfine"
+role = "benchmarking"
+optional = true
+
+# ---------------------------------------------------------------------------
+# Supporting CLI tools (SPEC §5.1 tail, §5.2 tail)
+# ---------------------------------------------------------------------------
+
+[tools]
+fedora = [
+  "less",
+  "man-db",
+  "ripgrep",
+  "fd-find",
+  "bat",
+  "eza",
+  "git-delta",
+  "jq",
+  "wl-clipboard",
+  "tldr",
+  "bats",
+  "ShellCheck",
+  "duf",
+  "procs",
+  "btop",
+]
+
+[component.yazi-preset]
+# Yazi's own dark preset, vendored so the icon table can be recoloured
+# reproducibly. Icons are compiled into the yazi binary, so there is no local
+# file to read them from; this is upstream's, pinned and checksummed.
+source = "github"
+repo = "sxyazi/yazi"
+version = "v26.5.6"
+asset = "yazi-config/preset/theme-dark.toml"
+sha256 = "d72b7241b064ed1118e3f74aa571e5164ea7e4c19635b9e66ce8793b66168442"
+install_path = "vendor/yazi-theme-dark-v26.5.6.toml"
+role = "icon-table"

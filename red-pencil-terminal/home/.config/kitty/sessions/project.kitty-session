@@ -1,0 +1,18 @@
+# project — a shell and a place for output (SPEC §18.2).
+#
+# Two tabs, both in the directory kitty was launched from, so this works for
+# any project without knowing anything about it. An editor is started only if
+# one is passed explicitly; a session that launches an editor you did not ask
+# for is a session you have to close first.
+#
+#   kitty --session ~/.config/kitty/sessions/project.kitty-session
+
+new_tab main
+cd .
+launch bash -l
+
+new_tab logs
+cd .
+launch bash -l
+
+goto_tab 1

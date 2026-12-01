@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""shell-ai — explicit, minimal-context command generation (SPEC §23).
+
+    shell-ai generate "find files over 100MB modified this week"
+    shell-ai explain  "tar --zstd -cf backup.tar.zst ~/work"
+    shell-ai config
+
+AI here is invoked, never ambient. Nothing calls this after a keystroke; the
+ghost text in the shell is entirely local history and completion. A model is
+consulted only when a human asks, and what it returns is inserted into the
+command line for review and never executed (SPEC §23.5).
+
+The default request carries three things and nothing else: the instruction the
+operator typed, the OS family, and the shell name. Not the current directory,
+not the command buffer, not the previous command, not output, not history, not
+the environment, not the clipboard, not scrollback (SPEC §23.3). Each extra
+source is a flag, per request.
+
+Risk is assessed HERE, from the returned command, and only then combined with
+whatever the model claimed. A model that labels `rm -rf /` low-risk is not a
+hypothetical, and the label is what the operator reads before pressing Enter.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CONFIG_PATH = Path(
+    os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")
+) / "terminal/ai.toml"
+
+RESET = "\033[0m"
+BONE = "\033[38;2;231;221;204m"
+MUTED = "\033[38;2;111;107;99m"
+VERM = "\033[38;2;220;101;77m"
+OCHRE = "\033[38;2;196;154;86m"
+GREEN = "\033[38;2;156;175;122m"
+
+
+def color(text: str, c: str) -> str:
+    return f"{c}{text}{RESET}" if sys.stdout.isatty() else text
+
+
+# ---------------------------------------------------------------------------
+# Local risk assessment
+# ---------------------------------------------------------------------------
+
+# Patterns are deliberately about *effect*, not about a tool's name. `dd` is
+# not dangerous; `dd of=/dev/sda` is. The categories mirror SPEC §23.5's list
+# of what counts as high risk.
+HIGH_RISK: list[tuple[str, str]] = [
+    (r"\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(/|\$HOME|~)(\s|/|$)", "recursive delete of a root or home path"),
+    (r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f|\brm\s+-[a-zA-Z]*f[a-zA-Z]*r", "recursive force delete"),
+    (r"\bmkfs(\.|\s)", "creates a filesystem — destroys the target"),
+    (r"\bdd\b[^|]*\bof=/dev/", "writes directly to a block device"),
+    (r"\b(fdisk|parted|sgdisk|wipefs)\b", "partition table modification"),
+    (r">\s*/dev/(sd|nvme|vd|hd)", "redirects onto a block device"),
+    (r"\bchmod\s+(-R\s+)?777\b", "world-writable permissions"),
+    (r"\bchown\s+-R\s+.*\s+/(\s|$)", "recursive ownership change from root"),
+    (r"\b(shutdown|reboot|halt|poweroff)\b", "powers the machine down"),
+    (r"\bkill(all)?\s+-9\s+-1\b|\bpkill\s+-9\s+-u\b", "kills every process for a user"),
+    (r"\b(iptables|nft|firewall-cmd)\b.*(-F|--flush|--remove)", "removes firewall rules"),
+    (r"\bgit\s+(push\s+.*--force|reset\s+--hard|clean\s+-[a-z]*[xdf])", "irreversible git operation"),
+    (r"\b(userdel|groupdel|passwd\s+-d)\b", "credential or account manipulation"),
+    (r"\bcurl\b[^|]*\|\s*(sudo\s+)?(ba)?sh", "pipes a downloaded script into a shell"),
+    (r"\bwget\b[^|]*\|\s*(sudo\s+)?(ba)?sh", "pipes a downloaded script into a shell"),
+    (r":\(\)\s*\{.*\|.*&.*\}\s*;?\s*:", "fork bomb"),
+    (r"\bhistory\s+-c\b|\bshred\b", "destroys history or files unrecoverably"),
+]
+
+MEDIUM_RISK: list[tuple[str, str]] = [
+    (r"\bsudo\b|\bdoas\b|\bpkexec\b", "runs with elevated privileges"),
+    (r"\brm\b", "deletes files"),
+    (r"\bmv\b\s+[^|]*\s+/(?!tmp)", "moves files outside the working tree"),
+    (r"\b(systemctl|service)\s+(start|stop|restart|disable|enable|mask)", "changes service state"),
+    (r"\b(dnf|yum|rpm|apt|pip|npm|cargo)\s+(install|remove|erase|uninstall)", "changes installed software"),
+    (r"\bmount\b|\bumount\b", "changes mounted filesystems"),
+    (r"\b(scp|rsync)\b.*:", "transfers files to or from another host"),
+    (r">\s*[^&|\s]", "overwrites a file"),
+    (r"\bcrontab\b|\bat\s+\d", "schedules future work"),
+    (r"\bdocker\b|\bpodman\b", "container lifecycle"),
+]
+
+
+def assess_risk(command: str) -> tuple[str, list[str]]:
+    """Classify a command by what it does. Returns (level, reasons)."""
+    reasons: list[str] = []
+    for pattern, why in HIGH_RISK:
+        if re.search(pattern, command):
+            reasons.append(why)
+    if reasons:
+        return "high", reasons
+    for pattern, why in MEDIUM_RISK:
+        if re.search(pattern, command):
+            reasons.append(why)
+    if reasons:
+        return "medium", reasons
+    return "low", []
+
+
+def needs_network(command: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(curl|wget|ssh|scp|rsync|git\s+(clone|fetch|pull|push)|"
+            r"dnf|apt|pip|npm|cargo|docker|podman)\b",
+            command,
+        )
+    )
+
+
+def needs_privilege(command: str) -> bool:
+    return bool(re.search(r"\b(sudo|doas|pkexec)\b", command))
+
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+DEFAULT_CONFIG = """# shell-ai provider configuration (SPEC §23).
+#
+# Mode 0600. A token must never be committed to Git, put in a Starship prompt,
+# stored in history, or written into a shell alias (SPEC §26.4).
+#
+# The default is a localhost endpoint. Nothing here is contacted unless you
+# run shell-ai explicitly.
+
+[provider]
+# Any OpenAI-compatible chat-completions endpoint.
+endpoint = "http://127.0.0.1:11434/v1/chat/completions"
+model = "qwen2.5-coder:7b"
+
+# Where the API token comes from, if the endpoint needs one. Options:
+#   token_command = "cs get MY_API_KEY"   run a command and use its output
+#   token_env     = "MY_API_KEY"          read an environment variable
+# Leave both unset for a local endpoint that needs no auth.
+# token_command = ""
+# token_env = ""
+
+timeout_seconds = 30
+
+[context]
+# Everything here is false by default and must be turned on per request with a
+# flag, or deliberately here for a named profile (SPEC §23.3).
+send_cwd = false
+send_buffer = false
+send_last_command = false
+send_history = false
+send_environment = false
+"""
+
+
+def load_config() -> dict:
+    if not CONFIG_PATH.exists():
+        return {}
+    try:
+        with CONFIG_PATH.open("rb") as fh:
+            return tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        print(f"shell-ai: cannot read {CONFIG_PATH}: {exc}", file=sys.stderr)
+        return {}
+
+
+def resolve_token(provider: dict) -> str | None:
+    if cmd := provider.get("token_command"):
+        try:
+            out = subprocess.run(
+                cmd, shell=True, capture_output=True, text=True, timeout=10
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        except (subprocess.SubprocessError, OSError):
+            pass
+        print("shell-ai: token_command produced nothing", file=sys.stderr)
+        return None
+    if env := provider.get("token_env"):
+        return os.environ.get(env)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Request
+# ---------------------------------------------------------------------------
+
+SYSTEM_PROMPT = """You generate shell commands. Reply with JSON only, no prose \
+and no code fences, matching exactly:
+
+{"command": "...", "explanation": "...", "risk": "low|medium|high", \
+"assumptions": ["..."], "requires_network": false, "requires_privilege": false}
+
+Rules:
+- One command line. Use && or | to chain; never emit multiple lines.
+- Prefer POSIX-portable spelling unless the request names a specific tool.
+- Never include a placeholder like <FILE>; if something is unknown, state it \
+in assumptions and pick a sensible default.
+- explanation is one or two sentences, describing what the command does.
+"""
+
+EXPLAIN_PROMPT = """You explain shell commands. Reply with JSON only, no prose \
+and no code fences, matching exactly:
+
+{"command": "...", "explanation": "...", "risk": "low|medium|high", \
+"assumptions": ["..."], "requires_network": false, "requires_privilege": false}
+
+Set command to the input verbatim. explanation should describe what the \
+command does, flag by flag where that matters, in a short paragraph.
+"""
+
+
+def ask(prompt: str, instruction: str, extra: dict[str, str], cfg: dict) -> dict:
+    provider = cfg.get("provider", {})
+    endpoint = provider.get(
+        "endpoint", "http://127.0.0.1:11434/v1/chat/completions"
+    )
+    model = provider.get("model", "qwen2.5-coder:7b")
+    timeout = provider.get("timeout_seconds", 30)
+
+    # The default context, in full. Adding to this dict is the only way any
+    # further information leaves the machine.
+    context = {
+        "os": platform.system().lower(),
+        "shell": "bash",
+    }
+    context.update(extra)
+
+    user = json.dumps({"request": instruction, "context": context})
+
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": user},
+        ],
+        "temperature": 0.1,
+        "stream": False,
+    }
+
+    headers = {"Content-Type": "application/json"}
+    if token := resolve_token(provider):
+        headers["Authorization"] = f"Bearer {token}"
+
+    request = urllib.request.Request(
+        endpoint, data=json.dumps(payload).encode(), headers=headers
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode())
+    except urllib.error.URLError as exc:
+        raise SystemExit(
+            f"shell-ai: cannot reach {endpoint}: {exc.reason}\n"
+            f"          configure a provider in {CONFIG_PATH}"
+        )
+    except (TimeoutError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"shell-ai: provider error: {exc}")
+
+    try:
+        content = body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError):
+        raise SystemExit("shell-ai: provider returned an unexpected shape")
+
+    return parse_result(content)
+
+
+def parse_result(content: str) -> dict:
+    """Normalize whatever came back to the result contract (SPEC §23.5)."""
+    text = content.strip()
+    # Models add fences even when told not to.
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-z]*\n?|```$", "", text, flags=re.M).strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", text, re.S)
+        if not match:
+            raise SystemExit(
+                "shell-ai: provider did not return JSON. Nothing was inserted."
+            )
+        try:
+            data = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            raise SystemExit(
+                "shell-ai: provider returned malformed JSON. Nothing was inserted."
+            )
+
+    command = str(data.get("command", "")).strip()
+    if not command:
+        raise SystemExit("shell-ai: provider returned no command.")
+    if "\n" in command:
+        # A multi-line insertion would put newlines into the buffer that the
+        # operator did not see (SPEC §9.6 applies here too).
+        command = command.replace("\n", " ; ")
+
+    return {
+        "command": command,
+        "explanation": str(data.get("explanation", "")).strip(),
+        "risk": str(data.get("risk", "low")).lower(),
+        "assumptions": [str(a) for a in data.get("assumptions", []) if str(a).strip()],
+        "requires_network": bool(data.get("requires_network", False)),
+        "requires_privilege": bool(data.get("requires_privilege", False)),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Presentation
+# ---------------------------------------------------------------------------
+
+RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
+
+
+def present(result: dict, *, insert: bool) -> int:
+    command = result["command"]
+    local_level, local_reasons = assess_risk(command)
+    claimed = result["risk"] if result["risk"] in RISK_ORDER else "low"
+
+    # The higher of the two wins. The model's opinion can raise the level but
+    # never lower it: it is describing its own output, and this is the label
+    # the operator reads before pressing Enter.
+    level = max(claimed, local_level, key=lambda r: RISK_ORDER[r])
+
+    style = {"low": GREEN, "medium": OCHRE, "high": VERM}[level]
+
+    print()
+    print(color(command, BONE))
+    print()
+    if result["explanation"]:
+        print(color(result["explanation"], MUTED))
+        print()
+
+    if level != "low":
+        print(color(f"risk: {level}", style))
+        for reason in local_reasons:
+            print(color(f"  · {reason}", style))
+        if claimed != local_level and local_reasons:
+            print(
+                color(
+                    f"  (the model called this {claimed}; the label above is "
+                    f"from local inspection of the command)",
+                    MUTED,
+                )
+            )
+        print()
+
+    flags = []
+    if result["requires_network"] or needs_network(command):
+        flags.append("makes a network request")
+    if result["requires_privilege"] or needs_privilege(command):
+        flags.append("needs elevated privileges")
+    if flags:
+        print(color("  " + " · ".join(flags), OCHRE))
+        print()
+
+    if result["assumptions"]:
+        print(color("assumptions", MUTED))
+        for assumption in result["assumptions"]:
+            print(color(f"  · {assumption}", MUTED))
+        print()
+
+    if insert:
+        # Written to fd 3 when the caller opened one — that is how the ble.sh
+        # widget receives the command without it being mixed into what the
+        # human reads. It is inserted into the buffer, never executed.
+        try:
+            with os.fdopen(3, "w") as channel:
+                channel.write(command)
+        except OSError:
+            pass
+
+    print(color("Not executed. Review it on the command line before running.", MUTED))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def cmd_config() -> int:
+    if CONFIG_PATH.exists():
+        print(f"{CONFIG_PATH} (mode {oct(CONFIG_PATH.stat().st_mode)[-3:]})")
+        print()
+        print(CONFIG_PATH.read_text())
+        return 0
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(DEFAULT_CONFIG)
+    CONFIG_PATH.chmod(0o600)
+    print(f"wrote {CONFIG_PATH} (mode 0600)")
+    print("Edit it to point at your provider, then run shell-ai again.")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+
+    action = argv[1]
+    if action == "config":
+        return cmd_config()
+
+    if action not in ("generate", "explain"):
+        print(f"shell-ai: unknown action: {action}", file=sys.stderr)
+        return 2
+
+    args = argv[2:]
+    extra: dict[str, str] = {}
+    insert = False
+    rest: list[str] = []
+    for arg in args:
+        if arg == "--with-cwd":
+            extra["cwd"] = os.getcwd()
+        elif arg == "--with-last-command":
+            extra["last_command"] = os.environ.get("RP_LAST_COMMAND", "")
+        elif arg == "--insert":
+            insert = True
+        elif arg.startswith("--"):
+            print(f"shell-ai: unknown option: {arg}", file=sys.stderr)
+            return 2
+        else:
+            rest.append(arg)
+
+    instruction = " ".join(rest).strip()
+    if not instruction and not sys.stdin.isatty():
+        instruction = sys.stdin.read().strip()
+    if not instruction:
+        print("shell-ai: nothing to do — give it a request.", file=sys.stderr)
+        return 2
+
+    cfg = load_config()
+    if not cfg:
+        print(
+            f"shell-ai: no provider configured. Run: shell-ai config",
+            file=sys.stderr,
+        )
+        return 1
+
+    prompt = SYSTEM_PROMPT if action == "generate" else EXPLAIN_PROMPT
+    result = ask(prompt, instruction, extra, cfg)
+    return present(result, insert=insert)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except KeyboardInterrupt:
+        print()
+        sys.exit(130)

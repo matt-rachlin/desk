@@ -1,0 +1,9 @@
+# blank — one tab, one shell (SPEC §18.2).
+#
+# The session a terminal opens with when nothing else is asked for. It
+# deliberately derives its directory rather than naming one: a session file
+# that hardcodes a path is a session file that is wrong on another machine.
+
+new_tab shell
+cd ~
+launch bash -l

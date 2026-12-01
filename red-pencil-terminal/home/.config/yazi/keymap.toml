@@ -1,0 +1,47 @@
+# Yazi keymap — additions only.
+#
+# `prepend_keymap` leaves every default binding in place; nothing here takes a
+# key away. The bindings are the ones that connect yazi to the rest of this
+# system, so the same operation has the same name everywhere.
+
+[mgr]
+prepend_keymap = [
+  # Enter opens a file and enters a directory — one key for both, which is
+  # what the hand expects.
+  { on = "<Enter>", run = "plugin smart-enter", desc = "Enter directory or open file" },
+
+  # --- the system's own tools ---
+  { on = [ "c", "m" ], run = "plugin chmod", desc = "Change permissions" },
+  { on = "M",          run = "plugin mount", desc = "Mount or eject a device" },
+
+  # zoxide, the same frecency database the shell's Alt+C uses, so a directory
+  # jumped to in the terminal is one keypress away here.
+  { on = "z", run = "plugin zoxide", desc = "Jump by frecency (zoxide)" },
+  { on = "Z", run = "plugin fzf",    desc = "Jump by fuzzy search (fzf)" },
+
+  # Copy a path in the same form the Dolphin action and `cpath` produce.
+  { on = [ "c", "p" ], run = "copy path",      desc = "Copy full path" },
+  { on = [ "c", "d" ], run = "copy dirname",   desc = "Copy directory path" },
+  { on = [ "c", "f" ], run = "copy filename",  desc = "Copy filename" },
+
+  # Hand off to the other file manager rather than duplicating its features.
+  { on = [ "o", "d" ], run = "open --interactive", desc = "Open with…" },
+
+  # A shell in the directory you are looking at, using the login shell so the
+  # prompt, history and ghost text are the ones you know.
+  { on = "!", run = 'shell "$SHELL -l" --block', desc = "Shell here" },
+  { on = "@", run = 'shell --block --confirm', desc = "Run a command here" },
+
+  # Deletion goes to the desktop trash, matching `del` and Dolphin.
+  { on = "<Delete>", run = "remove", desc = "Move to trash" },
+
+  # Filter and search with the tools the shell uses.
+  { on = "F", run = "filter --smart", desc = "Filter these files" },
+  { on = "S", run = "search --via=rg", desc = "Search contents (ripgrep)" },
+  { on = "<C-s>", run = "search --via=fd", desc = "Search filenames (fd)" },
+]
+
+[input]
+prepend_keymap = [
+  { on = "<Esc>", run = "close", desc = "Cancel" },
+]

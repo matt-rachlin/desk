@@ -1,0 +1,12 @@
+[Unit]
+Description=Kitty Graphics Daemon — inline image/diagram renderer
+After=default.target
+
+[Service]
+ExecStart=%h/.local/bin/kgd
+Restart=on-failure
+RestartSec=3
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+
+[Install]
+WantedBy=default.target

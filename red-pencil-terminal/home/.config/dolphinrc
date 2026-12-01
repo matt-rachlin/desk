@@ -1,0 +1,89 @@
+# Dolphin (SPEC §15 palette, extended to the file manager).
+#
+# Settings are grouped by the question they answer. Anything Dolphin writes
+# for itself — window geometry, column widths, the sycoca timestamp — is
+# deliberately absent: it belongs to the running application, not to this
+# repository, and hand-writing it only produces churn.
+
+[General]
+# Tabs survive a restart. Closing a file manager should not lose your place.
+RememberOpenedTabs=true
+ShowFullPathInTitlebar=false
+ShowToolTips=false
+# Ctrl+L style editing is available on demand; a breadcrumb is faster to read.
+EditableUrl=false
+# One set of view settings everywhere, rather than per-folder surprises.
+GlobalViewProps=true
+# zip: and tar: KIO workers make an archive browsable like a folder.
+BrowseThroughArchives=true
+# Previews of small files are enlarged to fill the icon, which is what makes
+# an icon grid of screenshots readable.
+EnlargeSmallPreviews=true
+ShowSelectionToggle=false
+RenameInline=true
+ConfirmClosingMultipleTabs=true
+ConfirmClosingTerminalRunningProgram=true
+ShowStatusBar=true
+ShowZoomSlider=false
+AutoExpandFolders=false
+
+[ContentDisplay]
+# Folder size rather than item count. "12 items" answers a question nobody
+# asked; "4.2 GiB" is the one you opened the file manager to find out.
+DirectorySizeMode=ContentSize
+RecursiveDirectorySizeLimit=12
+UseShortRelativeDates=true
+UsePermissionsFormat=SymbolicFormat
+
+[DetailsMode]
+UseSystemFont=true
+IconSize=16
+PreviewSize=32
+# The whole row highlights, not just the filename. With a warm selection
+# colour this is what makes the selected row legible at a glance.
+HighlightEntireRow=true
+ExpandableFolders=true
+LeftPadding=8
+RightPadding=8
+
+[IconsMode]
+UseSystemFont=true
+IconSize=48
+PreviewSize=128
+TextWidthIndex=1
+MaximumTextLines=2
+
+[CompactMode]
+UseSystemFont=true
+IconSize=16
+PreviewSize=48
+
+[PreviewSettings]
+# Every thumbnailer installed on this machine, named by its plugin id.
+# gsthumbnail is the one that draws PDFs and PostScript; it arrived with
+# kdegraphics-thumbnailers. Font previews are absent and cannot be fixed —
+# fontthumbnail ships only in plasma-workspace.
+Plugins=imagethumbnail,jpegthumbnail,svgthumbnail,textthumbnail,directorythumbnail,opendocumentthumbnail,audiothumbnail,comicbookthumbnail,ebookthumbnail,djvuthumbnail,exrthumbnail,kraorathumbnail,windowsimagethumbnail,windowsexethumbnail,cursorthumbnail,mltpreview,ffmpegthumbs,gsthumbnail,rawthumbnail,blenderthumbnail,mobithumbnail
+# No previews over the network by default: a thumbnail is not worth a stall
+# on a slow mount.
+MaximumRemoteSize=0
+
+[VersionControl]
+# Adds a status column and context-menu actions inside a working copy. It
+# shells out to git, which is already here, and does nothing outside a repo.
+enabledPlugins=Git
+
+[Search]
+# Filename search rather than Baloo's index. Baloo is disabled on this machine
+# (see ~/.config/baloofilerc) because nothing without Plasma starts it
+# reliably, and a half-running indexer is worse than none.
+SearchTool=Filenamesearch
+Location=FromHere
+What=FileNames
+
+[KFileDialog Settings]
+Places Icons Auto-resize=false
+Places Icons Static Size=22
+
+[MainWindow]
+MenuBar=Disabled

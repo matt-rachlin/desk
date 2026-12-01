@@ -1,0 +1,20 @@
+# Open a kitty terminal in the current folder.
+#
+# KF6 service menu. Three things it must have: Type=Service, this directory
+# (kservices5/ServiceMenus is dead in KF6), and the executable bit — a
+# non-executable service menu is ignored in silence.
+#
+# desktop-file-validate reports Type=Service, MimeType and Actions as errors
+# here. That is the validator applying the freedesktop Application spec to a
+# KDE extension; KDE's own parser is what matters.
+[Desktop Entry]
+Type=Service
+Name=Open kitty here
+MimeType=inode/directory;
+Actions=openKittyHere;
+X-KDE-Priority=TopLevel
+
+[Desktop Action openKittyHere]
+Name=Open kitty here
+Icon=utilities-terminal
+Exec=kitty --directory %f

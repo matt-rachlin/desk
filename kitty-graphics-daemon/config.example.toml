@@ -1,0 +1,6 @@
+[mermaid]
+theme = "dark"
+background = "#1a1b26"
+
+[render]
+max_width = 2048

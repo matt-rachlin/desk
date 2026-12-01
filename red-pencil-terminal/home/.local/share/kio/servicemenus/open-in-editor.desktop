@@ -1,0 +1,20 @@
+# Open in $EDITOR. Dolphin's Open With covers GUI applications; this is the
+# path back to the keyboard.
+#
+# KF6 service menu. Three things it must have: Type=Service, this directory
+# (kservices5/ServiceMenus is dead in KF6), and the executable bit — a
+# non-executable service menu is ignored in silence.
+#
+# desktop-file-validate reports Type=Service, MimeType and Actions as errors
+# here. That is the validator applying the freedesktop Application spec to a
+# KDE extension; KDE's own parser is what matters.
+[Desktop Entry]
+Type=Service
+Name=Edit in terminal
+MimeType=text/plain;text/markdown;application/json;application/toml;application/x-yaml;text/x-python;text/x-shellscript;application/x-shellscript;text/x-csrc;text/x-c++src;text/rust;
+Actions=openInEditor;
+
+[Desktop Action openInEditor]
+Name=Edit in terminal
+Icon=accessories-text-editor
+Exec=rp-dolphin-action edit %f

@@ -1,0 +1,222 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+# Red Pencil prompt (SPEC §12).
+#
+# Two lines: context above, character below. The rule for what earns a place
+# on the first line is "would its absence change what I type next" — which is
+# why the clock, the battery, the local hostname, and every language runtime
+# that is not in use are all absent.
+
+palette = 'red_pencil'
+add_newline = true
+
+# A prompt module that hangs is worse than a prompt module that is missing.
+command_timeout = 500
+
+format = """
+[╭─](muted) $directory$git_branch$git_status$git_state$python$rust$nodejs$golang$container$username$hostname$jobs$cmd_duration$status
+[╰─](muted) $character"""
+
+[palettes.red_pencil]
+ink = '#1E1D1A'
+bone = '#E7DDCC'
+bright_bone = '#F3EBDD'
+muted = '#6F6B63'
+deep = '#3B3934'
+vermilion = '#DC654D'
+vermilion_bright = '#E06A4D'
+ochre = '#C49A56'
+blue = '#6F8FA3'
+blue_bright = '#8BA9BA'
+cyan = '#6F9A94'
+cyan_bright = '#89B3AC'
+green = '#80956A'
+magenta = '#A77D9D'
+
+# ---------------------------------------------------------------------------
+# Always eligible
+# ---------------------------------------------------------------------------
+
+[directory]
+style = 'bone bold'
+truncation_length = 3
+truncate_to_repo = true
+truncation_symbol = '…/'
+read_only = ' ro'
+read_only_style = 'vermilion'
+format = '[$path]($style)[$read_only]($read_only_style) '
+
+[character]
+# Bone when the last command succeeded, vermilion when it did not. The shape
+# of the character never changes, so the state is legible even to an operator
+# who cannot distinguish the two colors.
+success_symbol = '[❯](bright_bone)'
+error_symbol = '[❯](vermilion)'
+vimcmd_symbol = '[❮](ochre)'
+
+[git_branch]
+style = 'blue'
+symbol = ''
+format = '[$branch]($style) '
+
+[git_status]
+# Severity, not decoration: conflicts and deletions are vermilion, ordinary
+# dirt is ochre, and anything merely ahead or behind is muted.
+style = 'ochre'
+format = '([$all_status$ahead_behind]($style) )'
+conflicted = '[~${count}](vermilion)'
+deleted = '[-${count}](vermilion)'
+staged = '[+${count}](green)'
+modified = '!${count}'
+untracked = '?${count}'
+stashed = '[\$${count}](muted)'
+renamed = '»${count}'
+ahead = '[⇡${count}](muted)'
+behind = '[⇣${count}](muted)'
+diverged = '[⇕⇡${ahead_count}⇣${behind_count}](vermilion)'
+
+[git_state]
+# Mid-rebase or mid-merge is exactly the state where forgetting is expensive.
+style = 'vermilion bold'
+format = '[$state( $progress_current/$progress_total)]($style) '
+
+# ---------------------------------------------------------------------------
+# Conditional
+# ---------------------------------------------------------------------------
+
+[python]
+# Only the virtualenv, and only when one is active. The interpreter version is
+# not something you act on at the prompt.
+style = 'cyan'
+symbol = ''
+format = '[py:$virtualenv]($style) '
+detect_extensions = []
+detect_files = []
+detect_folders = []
+
+[rust]
+style = 'ochre'
+symbol = ''
+format = '[rust $version]($style) '
+detect_files = ['Cargo.toml']
+detect_extensions = []
+
+[nodejs]
+style = 'green'
+symbol = ''
+format = '[node $version]($style) '
+detect_files = ['package.json', '.node-version']
+detect_folders = []
+detect_extensions = []
+
+[golang]
+style = 'cyan'
+symbol = ''
+format = '[go $version]($style) '
+detect_files = ['go.mod']
+detect_extensions = []
+detect_folders = []
+
+[container]
+style = 'ochre'
+symbol = ''
+format = '[container:$name]($style) '
+
+[username]
+# Hidden locally. Shown when you are not who you usually are.
+style_user = 'ochre'
+style_root = 'vermilion bold'
+format = '[$user]($style) '
+show_always = false
+
+[hostname]
+# Shown over SSH only — the one case where "which machine is this" changes
+# what a command means (SPEC §3.1, §25.2).
+ssh_only = true
+ssh_symbol = 'ssh '
+style = 'ochre'
+format = '[$ssh_symbol$hostname]($style) '
+
+[jobs]
+style = 'blue_bright'
+symbol = ''
+number_threshold = 1
+format = '[$number job(s)]($style) '
+
+[cmd_duration]
+min_time = 2000
+style = 'muted'
+format = '[$duration]($style) '
+
+[status]
+# Numeric status only when a command failed; the character already carries
+# "something went wrong", this says what.
+disabled = false
+style = 'vermilion'
+symbol = 'exit '
+format = '[$symbol$status]($style) '
+map_symbol = false
+pipestatus = true
+pipestatus_format = '[$symbol$pipestatus]($style) '
+
+# ---------------------------------------------------------------------------
+# Hidden (SPEC §12.3)
+# ---------------------------------------------------------------------------
+# Everything below is off deliberately. Each of these is either constant
+# (so it teaches nothing), already visible elsewhere, or telemetry that belongs
+# in a monitor rather than on the line you are typing into.
+
+[time]
+disabled = true
+[battery]
+disabled = true
+[memory_usage]
+disabled = true
+[package]
+disabled = true
+[shell]
+disabled = true
+[shlvl]
+disabled = true
+[cmake]
+disabled = true
+[docker_context]
+disabled = true
+[gcloud]
+disabled = true
+[aws]
+disabled = true
+[azure]
+disabled = true
+[kubernetes]
+disabled = true
+[terraform]
+disabled = true
+[java]
+disabled = true
+[lua]
+disabled = true
+[ruby]
+disabled = true
+[php]
+disabled = true
+[perl]
+disabled = true
+[c]
+disabled = true
+[dotnet]
+disabled = true
+[haskell]
+disabled = true
+[zig]
+disabled = true
+[deno]
+disabled = true
+[bun]
+disabled = true
+[conda]
+disabled = true
+[nix_shell]
+disabled = true
+[line_break]
+disabled = true

@@ -1,0 +1,109 @@
+# privacy.toml — what this terminal records, and what it does not.
+#
+# This file is documentation with a machine-readable shape, not a switch
+# panel. Changing a value here changes nothing; it describes the behavior that
+# the configuration in ~/.config/atuin/config.toml, ~/.config/kitty/, and
+# ~/.config/bash/ actually implements, so that the answer to "what does this
+# thing know about me" is written down in one place (SPEC §26, §33.9).
+#
+# `termctl doctor` checks the claims marked `enforced_by`.
+
+[baseline]
+# What is stored on this machine, by whom, and where.
+
+[baseline.atuin]
+records = [
+  "the command text",
+  "working directory",
+  "start time and duration",
+  "exit status",
+  "hostname and session id",
+]
+never_records = [
+  "terminal output",
+  "scrollback",
+  "clipboard contents",
+  "environment variables",
+  "anything typed after a leading space",
+  "commands matching history_filter",
+  "any command run inside a cwd_filter directory",
+]
+storage = "~/.local/share/atuin/history.db, mode 0600, local disk only"
+network = "none — auto_sync and update_check are both false"
+enforced_by = "termctl doctor: atuin local-only settings, history filters"
+
+[baseline.bash]
+records = ["command text in ~/.bash_history, subject to HISTCONTROL"]
+never_records = ["commands beginning with a space (HISTCONTROL=ignorespace)"]
+
+[baseline.kitty]
+records = ["nothing to disk — persistent scrollback logging is off"]
+never_records = ["scrollback", "selections (copy_on_select is off)"]
+remote_control = "disabled; no listening socket is created"
+enforced_by = "termctl doctor: kitty external remote-control state"
+
+[baseline.network]
+# The strongest claim this project makes, and the one with a test behind it.
+startup_connections = 0
+verified_by = "strace -e trace=connect on an interactive shell start"
+enforced_by = "termctl doctor: startup network connections"
+
+[ai]
+# AI is invoked, never ambient (SPEC §23.1). No model is consulted as a result
+# of ordinary typing; ghost text is entirely local history and completion.
+ambient = false
+default_request_contains = [
+  "the natural-language instruction the operator typed",
+  "operating system family",
+  "shell name",
+]
+default_request_excludes = [
+  "current directory",
+  "current command buffer",
+  "previous command",
+  "command output",
+  "history",
+  "files",
+  "environment variables",
+  "clipboard",
+  "scrollback",
+]
+execution = "never — a generated command is inserted for review and nothing else"
+
+[ai.atuin]
+# SPEC §11.2 and §23.4 describe disabling Atuin's `?` AI binding and hardening
+# its [ai] capabilities. Atuin 18.12.1 has no AI feature at all: `atuin init
+# bash --help` offers only --disable-ctrl-r and --disable-up-arrow, and there
+# is no [ai] table to configure. Nothing is disabled because nothing exists.
+present = false
+
+[agents]
+# Commands run by Claude Code and Codex (SPEC §11.5).
+#
+# SPEC §11.5 separates these using Atuin's author metadata and
+# `atuin search --author '$all-agent'`. Atuin 18.12.1 has no --author flag and
+# no author column, so that mechanism does not exist on this release.
+#
+# The separation is done with a second database instead, which is a stronger
+# guarantee than a filter: agent commands are never written into the
+# interactive history at all, so no query against it can surface them and no
+# ghost text can be derived from them.
+enabled = false
+mechanism = "separate ATUIN_DB_PATH for agent shells"
+agent_db = "~/.local/share/atuin/agents.db"
+records = ["command text", "cwd", "timestamp", "exit status", "duration"]
+never_records = [
+  "prompt text",
+  "model responses",
+  "tool output",
+  "terminal output",
+  "scrollback",
+]
+view_with = "agent-history, or Ctrl+X A"
+how_to_enable = """
+Set ATUIN_DB_PATH=~/.local/share/atuin/agents.db in the environment of the
+agent's shell — for Claude Code, in the env block of ~/.claude/settings.json.
+This project does not write that file: SPEC §11.5 asks that the hook diffs be
+reviewed before the feature is turned on, and editing an agent's own
+configuration on its behalf is exactly the change that deserves a human look.
+"""

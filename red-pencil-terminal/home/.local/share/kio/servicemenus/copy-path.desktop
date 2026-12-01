@@ -1,0 +1,20 @@
+# Copy the full path of the selection to the clipboard,
+# one path per line. The action a file manager is most often missing.
+#
+# KF6 service menu. Three things it must have: Type=Service, this directory
+# (kservices5/ServiceMenus is dead in KF6), and the executable bit — a
+# non-executable service menu is ignored in silence.
+#
+# desktop-file-validate reports Type=Service, MimeType and Actions as errors
+# here. That is the validator applying the freedesktop Application spec to a
+# KDE extension; KDE's own parser is what matters.
+[Desktop Entry]
+Type=Service
+Name=Copy full path
+MimeType=all/all;
+Actions=copyPath;
+
+[Desktop Action copyPath]
+Name=Copy full path
+Icon=edit-copy
+Exec=rp-dolphin-action copy-path %F

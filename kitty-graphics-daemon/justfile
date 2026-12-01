@@ -1,0 +1,66 @@
+# kitty-graphics-daemon — inline image/diagram renderer for Kitty
+
+daemon_dir := "daemon"
+viewer_dir := "viewer"
+gui_dir := "viewer-gui"
+
+# Setup both components
+setup:
+    cd {{daemon_dir}} && uv sync
+    cd {{viewer_dir}} && cargo build
+
+# Run daemon foreground
+daemon:
+    cd {{daemon_dir}} && uv run kgd
+
+# Run viewer
+viewer:
+    cd {{viewer_dir}} && cargo run --release
+
+# Run CLI
+cli *args:
+    cd {{daemon_dir}} && uv run kgctl {{args}}
+
+# Install both to ~/.local/bin
+install:
+    cd {{daemon_dir}} && uv tool install --force .
+    cd {{viewer_dir}} && cargo install --path .
+
+# Run all tests
+test: test-daemon test-viewer test-gui
+
+# Daemon tests
+test-daemon:
+    cd {{daemon_dir}} && uv run pytest -v
+
+# Viewer tests
+test-viewer:
+    cd {{viewer_dir}} && cargo test
+
+# Lint both
+lint:
+    cd {{daemon_dir}} && uv run ruff check && uv run ruff format --check
+    cd {{viewer_dir}} && cargo clippy -- -D warnings
+
+# Auto-fix
+fix:
+    cd {{daemon_dir}} && uv run ruff check --fix && uv run ruff format
+    cd {{viewer_dir}} && cargo fmt
+
+# Build + run GUI viewer
+gui: gui-build
+    ./{{gui_dir}}/build/kgview-gui
+
+# Build GUI viewer
+gui-build:
+    cd {{gui_dir}} && CC=/usr/bin/gcc CXX=/usr/bin/g++ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build
+
+# GUI tests
+test-gui: gui-build
+    cd {{gui_dir}} && ctest --test-dir build --output-on-failure
+
+# Install GUI viewer
+gui-install: gui-build
+    install -Dm755 {{gui_dir}}/build/kgview-gui ~/.local/bin/kgview-gui
+    install -Dm644 {{gui_dir}}/build/shaders/quad.vert.spv ~/.local/bin/shaders/quad.vert.spv
+    install -Dm644 {{gui_dir}}/build/shaders/quad.frag.spv ~/.local/bin/shaders/quad.frag.spv

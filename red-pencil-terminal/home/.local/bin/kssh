@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# kssh — ssh with kitty's terminfo and shell integration (SPEC §25.1).
+#
+#   kssh user@host [args...]
+#
+# The kitten copies kitty's terminfo to the remote host, so the remote side
+# stops reporting "unknown terminal type xterm-kitty" and colours, keys, and
+# the alternate screen all work. It also installs kitty's shell integration
+# there, which is what makes prompt jumps and last-command output work over
+# the connection.
+#
+# It deliberately does NOT copy local configuration to the remote host. A
+# terminal that pushes your dotfiles onto every machine you log into is a
+# terminal that eventually pushes them somewhere you did not intend.
+
+set -uo pipefail
+
+if (($# == 0)); then
+    printf 'usage: kssh [ssh options] <destination> [command]\n' >&2
+    exit 2
+fi
+
+if [[ -z ${KITTY_WINDOW_ID:-} ]] || ! command -v kitten >/dev/null 2>&1; then
+    # Outside kitty the kitten has nothing to offer and its terminfo would be
+    # wrong; plain ssh is the correct behavior, not a degraded one.
+    exec ssh "$@"
+fi
+
+# ControlMaster reuse: a second connection to a host you are already on should
+# not cost another handshake and another password prompt.
+exec kitten ssh \
+    -o ControlMaster=auto \
+    -o ControlPath="${XDG_RUNTIME_DIR:-/tmp}/kssh-%r@%h:%p" \
+    -o ControlPersist=120 \
+    "$@"

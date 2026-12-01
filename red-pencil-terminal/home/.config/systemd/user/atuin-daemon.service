@@ -1,0 +1,32 @@
+# Atuin history daemon (SPEC §11.1).
+#
+# The daemon holds the history database open so a suggestion query is a socket
+# round trip instead of a fresh sqlite open — the difference between ghost text
+# that keeps up with typing and ghost text that does not.
+#
+# systemd owns the lifecycle deliberately. With Atuin's own `autostart = true`
+# the first shell to start wins the race and owns the process, which leaves no
+# sensible way to restart it and no log to read when it dies.
+
+[Unit]
+Description=Atuin shell history daemon
+Documentation=https://docs.atuin.sh/
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/atuin daemon
+Restart=on-failure
+RestartSec=3
+
+# Modest hardening only. The daemon needs read/write access to its own
+# database under $HOME, so the aggressive ProtectHome settings are left off
+# rather than worked around — a daemon that will not start protects nothing.
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,25 @@
+[package]
+name = "sticky"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "A Wayland-native sticky note shared between the human and Claude"
+license = "MIT"
+
+[dependencies]
+# v4_12 gives CssProvider::load_from_string, so the stylesheet can be swapped
+# without going through a byte buffer. GTK 4.12 is from 2023.
+gtk4 = { version = "0.11", features = ["v4_12"] }
+glib = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+async-channel = "2"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+
+[profile.release]
+opt-level = 2
+strip = true

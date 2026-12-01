@@ -1,0 +1,36 @@
+# Commands for which Carapace is preferred over native completion.
+#
+# Carapace is supplemental, not global (SPEC §10.3). Every entry here had to
+# clear two bars: bash-completion ships nothing for it, and Carapace actually
+# knows it. Anything with a mature native completion — git, systemctl, dnf,
+# podman, ssh, and the GNU tools — stays on native, because a completion that
+# understands the command's semantics beats one that reads its --help.
+#
+# `termctl cache rebuild` generates one cached completer per line and silently
+# skips commands that are not installed, so this list may name tools this
+# machine does not have.
+#
+# Verified 2026-08-07 against carapace v1.7.3 (799 known commands) and
+# bash-completion on Fedora 44.
+
+# --- search and listing ---
+rg
+fd
+bat
+delta
+
+# --- shell tooling ---
+zoxide
+atuin
+starship
+
+# --- system inspection ---
+procs
+hyperfine
+btop
+
+# --- deliberately NOT here ---
+# git, systemctl, dnf, podman, ssh   native completion is better
+# gh, just, jq, eza, tldr            bash-completion already ships these
+# fzf                                its own completion is loaded system-wide
+# uv, yazi, duf, mise, trash-put     carapace does not know them

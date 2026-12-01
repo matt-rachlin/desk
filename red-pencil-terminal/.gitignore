@@ -1,0 +1,18 @@
+# Machine-local overrides are deliberately untracked (SPEC §6).
+home/.config/bash/local.bash
+
+# Generated at install/update time, never committed.
+build/
+*.tmp
+*.rp-??????
+
+# Benchmark output is timestamped and machine-specific.
+tests/performance/results/
+
+# Font binaries are installed to ~/.local/share/fonts and never vendored here.
+*.ttf
+*.otf
+*.zip
+__pycache__/
+# desktop folder metadata
+.directory

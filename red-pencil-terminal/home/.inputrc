@@ -1,0 +1,44 @@
+# .inputrc — GNU Readline.
+#
+# This file is the fallback path, not the normal one: when ble.sh is attached
+# it owns line editing and Readline settings no longer apply. It has to be
+# good on its own, because the day it matters is the day ble.sh is broken
+# (SPEC §7.4, §8.3).
+
+$include /etc/inputrc
+
+set editing-mode emacs
+
+# Paste arrives as one bracketed block instead of being interpreted as
+# keystrokes — the Readline half of the paste-safety requirement (SPEC §26.6).
+set enable-bracketed-paste on
+
+# Completion: case-insensitive, with - and _ treated as equivalent.
+set completion-ignore-case on
+set completion-map-case on
+set show-all-if-ambiguous on
+set show-all-if-unmodified on
+set menu-complete-display-prefix on
+set skip-completed-text on
+set mark-symlinked-directories on
+
+# Colorize completions the way ls does, and mark file types.
+set colored-completion-prefix on
+set colored-stats on
+set visible-stats on
+
+# Long completion lists page rather than flooding the screen.
+set completion-query-items 200
+set page-completions on
+
+# Bell is visual only; SPEC §15.8 disables the audible one at the terminal.
+set bell-style none
+
+# Up/Down search on what has already been typed. ble.sh provides the same
+# behavior when attached; this keeps it available when it is not.
+"\e[A": history-search-backward
+"\e[B": history-search-forward
+
+# Alt+Left / Alt+Right by word, matching the ble.sh keymap.
+"\e[1;3D": backward-word
+"\e[1;3C": forward-word

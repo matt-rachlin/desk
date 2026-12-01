@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# rp-dolphin-action — the code behind the Dolphin context-menu entries.
+#
+#   rp-dolphin-action copy-path FILE...
+#   rp-dolphin-action extract ARCHIVE...
+#   rp-dolphin-action extract-subdir ARCHIVE...
+#   rp-dolphin-action edit FILE
+#   rp-dolphin-action serve DIRECTORY
+#   rp-dolphin-action taildrop FILE...
+#
+# The service-menu .desktop files call this instead of carrying shell one-liners
+# in their Exec= lines. Two reasons: KDE's Exec parser rejects nested quotes and
+# bare $, so anything non-trivial has to be escaped into unreadability; and a
+# context-menu action that can only be exercised by right-clicking is an action
+# nobody tests. This is a script, so `just check` can run it.
+
+set -uo pipefail
+
+# --- the environment a context menu actually runs in ------------------------
+# Dolphin is started by systemd --user and inherits the session PATH. uwsm
+# prepares that PATH in a non-interactive shell and installs it with
+# `set-environment`, which outranks environment.d — so without
+# ~/.config/uwsm/env it is exactly /usr/local/bin:/usr/bin and nothing in
+# ~/.local/bin resolves. That file is the fix; this is the belt. A
+# context-menu action must not depend on a login having gone right, because
+# when it has not, the failure is a menu entry that does nothing at all.
+case ":$PATH:" in
+*":$HOME/.local/bin:"*) ;;
+*) PATH="$HOME/.local/bin:$PATH" ;;
+esac
+export PATH
+
+# The commands behind `edit` and `serve` are shell FUNCTIONS, and .bashrc
+# returns at its interactive guard before defining them — so `bash -lc edit`
+# finds nothing, silently, and the kitty window closes on a 127. Sourcing the
+# two modules that matter is both narrower and more honest than -i: env.bash
+# fixes PATH and $EDITOR, functions.bash defines the functions, and neither
+# runs anything at load time.
+readonly RP_SHELL_INIT='for _rp_f in env.bash functions.bash; do
+    [[ -r $HOME/.config/bash/$_rp_f ]] && . "$HOME/.config/bash/$_rp_f"
+done
+unset -v _rp_f'
+
+die() {
+    printf 'rp-dolphin-action: %s\n' "$1" >&2
+    # A service menu has no terminal to print to. When one is reachable, say it
+    # there too — otherwise the action just does nothing and looks broken.
+    command -v notify-send >/dev/null 2>&1 &&
+        notify-send -u critical "Dolphin action failed" "$1"
+    exit 2
+}
+
+action=${1:-}
+shift || true
+
+case $action in
+copy-path)
+    (($# > 0)) || die "copy-path needs at least one path"
+    command -v wl-copy >/dev/null 2>&1 || die "wl-copy is not installed"
+    printf '%s\n' "$@" | wl-copy
+    ;;
+
+extract | extract-subdir)
+    (($# > 0)) || die "$action needs at least one archive"
+    # Dolphin hands us a multi-selection as separate arguments, all of them in
+    # the directory the user is looking at. That directory is where "here"
+    # means, so it is the one the unpack runs in — the archive paths themselves
+    # stay absolute and are passed through untouched.
+    [[ $action == extract-subdir ]] && set -- --subdir "$@"
+    # Unpacking is not something anyone watches, so it runs detached instead of
+    # in a terminal. Two consequences, both handled here:
+    #
+    #   setsid --fork rather than a bare &, because KIO reaps the launcher's
+    #   process group as soon as this returns — backgrounding alone would kill
+    #   a long extraction partway through and leave a half-unpacked directory.
+    #
+    #   A refusal used to be readable because --hold kept the window up. With
+    #   no window it would go nowhere, so `extract`'s own words are captured
+    #   and carried into a critical notification: the only channel a detached
+    #   action has, and the reason the terminal was there in the first place.
+    exec setsid --fork bash -c "$RP_SHELL_INIT"'
+cd -- "$(dirname -- "${@: -1}")" || exit 2
+count=$#
+[[ $1 == --subdir ]] && count=$((count - 1))
+if out=$(extract "$@" 2>&1); then
+    notify-send -u low -i archive-extract "Extract" \
+        "Unpacked $count archive(s) into $(basename -- "$PWD")"
+else
+    notify-send -u critical -i dialog-error "Extract failed" \
+        "${out:-extract failed without saying why}"
+fi' extract "$@" >/dev/null 2>&1
+    ;;
+
+edit)
+    (($# == 1)) || die "edit takes exactly one file"
+    exec kitty --directory "$(dirname -- "$1")" \
+        bash -c "$RP_SHELL_INIT"'
+edit "$1"' edit "$1"
+    ;;
+
+serve)
+    (($# == 1)) || die "serve takes exactly one directory"
+    [[ -d $1 ]] || die "not a directory: $1"
+    exec kitty --hold --directory "$1" \
+        bash -c "$RP_SHELL_INIT"'
+serve'
+    ;;
+
+taildrop)
+    (($# > 0)) || die "taildrop needs at least one file"
+    command -v tailscale >/dev/null 2>&1 || die "tailscale is not installed"
+    command -v fuzzel >/dev/null 2>&1 || die "fuzzel is not installed"
+
+    # Taildrop takes files, not trees. Refuse up front rather than half-send a
+    # selection and report success for the part that went.
+    for arg in "$@"; do
+        [[ -d $arg ]] && die "Taildrop cannot send a directory: $(basename -- "$arg")"
+        [[ -r $arg ]] || die "cannot read: $arg"
+    done
+
+    # `tailscale file cp --targets` is the authoritative list: it is the set of
+    # peers that can RECEIVE a file, which is narrower than `tailscale status`
+    # (a peer can be online and still not be a Taildrop target). Tab-separated
+    # as address, name, and — only when the peer is not reachable — a reason.
+    mapfile -t targets < <(
+        tailscale file cp --targets 2>/dev/null |
+            awk -F'\t' 'NF >= 2 && $3 == "" { print $2 }'
+    )
+    ((${#targets[@]})) || die "no Tailscale devices are online to receive a file"
+
+    target=$(printf '%s\n' "${targets[@]}" |
+        fuzzel --dmenu --prompt 'Taildrop to > ' --width 30 \
+            --lines "${#targets[@]}" --no-icons)
+    # Empty means the picker was dismissed. That is a decision, not a failure.
+    [[ -n $target ]] || exit 0
+
+    sent=0
+    failed=()
+    for arg in "$@"; do
+        if err=$(tailscale file cp "$arg" "$target:" 2>&1); then
+            ((sent++))
+        else
+            # Keep the transport's own words. "peer is offline", "file too
+            # large" and "permission denied" want different responses, and a
+            # generic "send failed" tells the operator none of them.
+            failed+=("$(basename -- "$arg"): ${err:-unknown error}")
+        fi
+    done
+
+    if ((${#failed[@]})); then
+        notify-send -u critical "Taildrop to $target failed" \
+            "$(printf '%s\n' "${failed[@]}")"
+        exit 1
+    fi
+    notify-send "Taildrop" "Sent $sent file(s) to $target"
+    ;;
+
+*)
+    die "unknown action: ${action:-<none>} (copy-path|extract|extract-subdir|edit|serve|taildrop)"
+    ;;
+esac

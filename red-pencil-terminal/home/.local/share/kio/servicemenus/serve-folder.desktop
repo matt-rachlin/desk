@@ -1,0 +1,20 @@
+# Serve this folder over HTTP on loopback only. `serve` binds 127.0.0.1
+# unless told otherwise — publishing a directory should not be one click away.
+#
+# KF6 service menu. Three things it must have: Type=Service, this directory
+# (kservices5/ServiceMenus is dead in KF6), and the executable bit — a
+# non-executable service menu is ignored in silence.
+#
+# desktop-file-validate reports Type=Service, MimeType and Actions as errors
+# here. That is the validator applying the freedesktop Application spec to a
+# KDE extension; KDE's own parser is what matters.
+[Desktop Entry]
+Type=Service
+Name=Serve over HTTP (localhost)
+MimeType=inode/directory;
+Actions=serveFolder;
+
+[Desktop Action serveFolder]
+Name=Serve over HTTP (localhost)
+Icon=network-server
+Exec=rp-dolphin-action serve %f

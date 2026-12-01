@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# rp-qt-env — run a Qt application with this session's theme variables.
+#
+#   rp-qt-env dolphin ~/workspaces
+#
+# environment.d is read at login and nowhere else. A compositor started before
+# those variables existed passes its own environment to everything it spawns,
+# and nothing — not `systemctl --user set-environment`, not
+# `dbus-update-activation-environment`, not `hyprctl keyword env` — reaches
+# back into a running compositor to change that. Until the next login, an
+# application launched from a keybinding gets no platform theme.
+#
+# That failure is quiet and looks like a broken theme rather than a missing
+# variable: the widget style still reads kdeglobals directly and paints the
+# chrome warm, while Qt, with no platform theme to build a QPalette from,
+# falls back to its DEFAULT LIGHT one underneath. The window comes out warm
+# around the edges with white alternating rows and near-black text in the
+# middle.
+#
+# The variables are read from environment.d rather than repeated here, so this
+# cannot drift from the file that defines them.
+
+set -uo pipefail
+
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/50-red-pencil-qt.conf"
+
+assignments=()
+if [[ -r $conf ]]; then
+    while IFS= read -r line; do
+        # Only NAME=VALUE lines for the variables this is about. Skipping the
+        # comments matters: that file is mostly commentary explaining why each
+        # variable is load-bearing.
+        [[ $line =~ ^(QT_[A-Z0-9_]+|KDE_[A-Z0-9_]+)=. ]] && assignments+=("$line")
+    done <"$conf"
+fi
+
+if (($# == 0)); then
+    # With no command, print what would be applied. Useful for checking why an
+    # application came out looking wrong.
+    printf '%s\n' ${assignments[@]+"${assignments[@]}"}
+    exit 0
+fi
+
+exec env ${assignments[@]+"${assignments[@]}"} "$@"

@@ -1,0 +1,23 @@
+default:
+    @just --list
+
+setup:
+    uv sync
+
+run:
+    uv run claudemon
+
+# Run with Textual dev console (for debugging CSS/layout)
+dev:
+    uv run textual run --dev claudemon.app:MainApp
+
+test *args:
+    uv run pytest {{args}}
+
+lint:
+    uv run ruff check .
+    uv run ruff format --check .
+
+fix:
+    uv run ruff check --fix .
+    uv run ruff format .

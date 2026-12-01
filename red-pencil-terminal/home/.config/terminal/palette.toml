@@ -1,0 +1,81 @@
+# palette.toml — the Red Pencil palette, once (SPEC §6, §15.2).
+#
+# This file is the source of truth. kitty's colors.conf, ble.sh's faces,
+# starship's palette, fzf's --color flags and Dolphin's .colors scheme all
+# carry the same values, and `tests/check-palette.py` verifies that none of
+# them has drifted from what is written here.
+#
+# The discipline behind the values, in one line each:
+#
+#   Warm ink, not black. Pure black plus saturated red is the combination the
+#   spec rejects; a slightly warm ground lets vermilion read as ink on paper
+#   rather than as an alarm.
+#
+#   One accent. Vermilion means "this is the thing" — the cursor, the focus
+#   ring, the active tab, an error. When everything is an accent, nothing is.
+#
+#   Severity has an order. Ochre is "look at this", vermilion is "this is
+#   wrong". Git dirt is ochre; a conflict is vermilion.
+
+[meta]
+name = "Red Pencil"
+variant = "dark"
+
+# ---------------------------------------------------------------------------
+# Surfaces — five steps from the deepest ground to a raised control
+# ---------------------------------------------------------------------------
+[surface]
+ink = "#1E1D1A"      # the page: terminal background, file views, text areas
+chrome = "#232220"   # panels, toolbars, headers — a step up from the page
+raised = "#2E2C28"   # buttons and other controls that sit on chrome
+line = "#3B3934"     # borders, separators, inactive pane edges
+overlay = "#4A332B"  # selection — warm, so selected text stays legible
+
+[ink]
+# Text, from primary to barely-there.
+bone = "#E7DDCC"     # normal text
+bright = "#F3EBDD"   # emphasis, and text on a selection
+soft = "#D8CEC0"     # secondary text
+muted = "#6F6B63"    # ghost text, comments, disabled, inactive
+faint = "#5E5A52"    # decorative only — never normal-sized text that matters
+
+[accent]
+vermilion = "#DC654D"        # the accent: cursor, focus, error, active
+vermilion_bright = "#E06A4D" # hover on the accent, bright red
+ochre = "#C49A56"            # attention below error: dirty, warning, neutral
+ochre_bright = "#DDB36B"
+
+# ---------------------------------------------------------------------------
+# ANSI — the sixteen colors. bat and delta render through these rather than
+# carrying themes of their own, so this table is what makes them match.
+# ---------------------------------------------------------------------------
+[ansi]
+black = "#23221F"
+bright_black = "#5E5A52"
+red = "#DC654D"
+bright_red = "#E06A4D"
+green = "#80956A"
+bright_green = "#9CAF7A"
+yellow = "#C49A56"
+bright_yellow = "#DDB36B"
+blue = "#6F8FA3"
+bright_blue = "#8BA9BA"
+magenta = "#A77D9D"
+bright_magenta = "#B68DAA"
+cyan = "#6F9A94"
+bright_cyan = "#89B3AC"
+white = "#D8CEC0"
+bright_white = "#F3EBDD"
+
+# ---------------------------------------------------------------------------
+# Semantic roles — what a color MEANS, so the mapping is written down once
+# rather than re-decided in each config file.
+# ---------------------------------------------------------------------------
+[role]
+positive = "#80956A"  # success, staged, added
+neutral = "#C49A56"   # warning, modified, untracked
+negative = "#DC654D"  # error, conflict, deleted
+link = "#89B3AC"      # URLs, paths
+visited = "#A77D9D"
+focus = "#DC654D"     # keyboard focus ring
+hover = "#C49A56"     # pointer hover

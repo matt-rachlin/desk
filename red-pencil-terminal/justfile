@@ -1,0 +1,71 @@
+# Red Pencil Terminal — task runner.
+#
+# `just` with no target lists everything.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default:
+    @just --list
+
+# --- lifecycle -------------------------------------------------------------
+
+# Full install: preflight, verified backup, atomic deploy, cache rebuild.
+install:
+    install/install.sh
+
+# Preview what install would change, touching nothing.
+plan:
+    install/install.sh --dry-run
+
+# Re-deploy configuration only (no package or component downloads).
+deploy:
+    install/install.sh --config-only
+
+# Restore the most recent verified generation.
+rollback:
+    install/rollback.sh
+
+# List backup generations.
+generations:
+    install/rollback.sh --list
+
+# --- verification ----------------------------------------------------------
+
+# Everything that gates a "this is done" claim.
+check: lint test
+
+# Static analysis: bash -n, shellcheck, config parsers, permissions (SPEC §30.1).
+lint:
+    tests/run-static.sh
+
+# Bats unit tests (SPEC §30.2).
+test-bats:
+    tests/run-bats.sh
+
+# Pseudo-terminal behavior tests (SPEC §30.3).
+test-pty:
+    tests/run-pty.sh
+
+# Security tests: no startup network, no remote control, filters (SPEC §30.5).
+test-security:
+    tests/run-security.sh
+
+test: test-bats test-pty test-security
+
+# The 22 acceptance scenarios (SPEC §31).
+accept:
+    tests/run-acceptance.sh
+
+# --- operations ------------------------------------------------------------
+
+doctor:
+    termctl doctor
+
+bench:
+    termctl bench
+
+keymap:
+    termctl keymap
+
+cache:
+    termctl cache rebuild

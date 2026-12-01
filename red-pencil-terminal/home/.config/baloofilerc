@@ -1,0 +1,24 @@
+# Baloo file indexing — off (SPEC §26.1 reasoning, applied to the desktop).
+#
+# Not off out of dislike for search. Off because nothing here would start it
+# correctly: baloo_file is launched by an autostart .desktop that a Plasma
+# session processes and Hyprland does not, so what you get is an indexer that
+# runs sometimes, holding an index that is sometimes current, over a home
+# directory that includes a RAID0 scratch volume.
+#
+# Dolphin is configured to match: [Search] SearchTool=Filenamesearch, so its
+# search box never waits on an index that may not exist.
+#
+# To turn it on later: set Indexing-Enabled=true, scope the folders list to
+# something small like ~/docs, run `balooctl6 enable`, and start baloo_file
+# from the Hyprland autostart rather than relying on the .desktop.
+
+[Basic Settings]
+Indexing-Enabled=false
+
+[General]
+only basic indexing=true
+index hidden folders=false
+disable initial update=true
+exclude folders[$e]=$HOME/.cache/,$HOME/.local/share/Trash/,/data/
+exclude filters=*.o,*.pyc,*.so,.git,node_modules,target,.venv,__pycache__

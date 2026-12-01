@@ -1,0 +1,13 @@
+# bat (SPEC §30.4 — the ANSI palette must read correctly in bat as well).
+#
+# --theme=ansi rather than a bundled theme or a hand-written .tmTheme.
+#
+# The ansi theme renders using the terminal's own sixteen colors, which on this
+# machine *are* the Red Pencil palette defined in ~/.config/kitty/colors.conf.
+# That makes bat match by construction: change the terminal palette and bat
+# follows, with no second copy of the colors to drift out of sync, and no
+# theme asset to install.
+--theme=ansi
+--style=numbers,changes,header
+--italic-text=always
+--paging=auto

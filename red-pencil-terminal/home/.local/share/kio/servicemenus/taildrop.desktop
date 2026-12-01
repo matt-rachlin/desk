@@ -1,0 +1,27 @@
+# Send the selection to another Tailscale device with Taildrop.
+#
+# TopLevel rather than buried under Actions: the whole value of this entry is
+# that a file goes to the phone in two clicks, and a submenu is a third.
+#
+# all/allfiles, not all/all. Taildrop transfers files; handed a directory it
+# fails per-item, so the entry is not offered for one at all — the action
+# refuses a directory as well, because a multi-selection can mix the two.
+#
+# KF6 service menu. Three things it must have: Type=Service, this directory
+# (kservices5/ServiceMenus is dead in KF6), and the executable bit — a
+# non-executable service menu is ignored in silence.
+#
+# desktop-file-validate reports Type=Service, MimeType and Actions as errors
+# here. That is the validator applying the freedesktop Application spec to a
+# KDE extension; KDE's own parser is what matters.
+[Desktop Entry]
+Type=Service
+Name=Taildrop to device
+MimeType=all/allfiles;
+Actions=taildrop;
+X-KDE-Priority=TopLevel
+
+[Desktop Action taildrop]
+Name=Taildrop to device
+Icon=network-transmit
+Exec=rp-dolphin-action taildrop %F

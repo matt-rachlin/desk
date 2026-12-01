@@ -1,0 +1,11 @@
+# operations — watching a machine rather than working on one (SPEC §18.2).
+#
+# Nothing here runs with elevated privileges, and nothing auto-runs a command
+# that changes state. journalctl is read-only and --user scoped; a session file
+# is the wrong place to acquire root.
+
+new_tab ops
+cd ~
+launch bash -l
+launch --location=vsplit btop
+launch --location=hsplit journalctl --user -f --no-hostname

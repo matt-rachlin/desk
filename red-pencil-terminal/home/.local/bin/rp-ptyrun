@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""ptyrun — drive a program inside a real pseudo-terminal.
+
+The line editor only exists in a PTY. ble.sh refuses to attach without one,
+ghost text is never rendered without one, and key sequences are meaningless
+without one, so every behavioral test in SPEC §30.3 has to run through here
+rather than through a pipe.
+
+Usage:
+    ptyrun.py [options] -- command [args...]
+
+Options:
+    --send TEXT      write TEXT to the terminal (repeatable, in order)
+    --wait SECONDS   pause before the next --send (repeatable, in order)
+    --expect TEXT    exit 0 only if TEXT appears in the output
+    --reject TEXT    exit 1 if TEXT appears in the output
+    --timeout SEC    overall deadline (default 15)
+    --cols N         terminal width (default 100)
+    --rows N         terminal height (default 30)
+    --raw            print output with escape sequences intact
+    --quiet          do not print captured output
+
+Send strings understand Python escapes, so \\r is Enter, \\t is Tab,
+\\x1b is Escape, \\x12 is Ctrl+R.
+"""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import sys
+import termios
+import time
+import fcntl
+
+# CSI/OSC/DCS and single-character escapes. Applied only for matching and for
+# non-raw output; the captured bytes themselves are never modified.
+_ANSI = re.compile(
+    rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC ... BEL / ST
+    rb"|\x1b[P^_][^\x1b]*\x1b\\"  # DCS/PM/APC ... ST
+    rb"|\x1b\[[0-?]*[ -/]*[@-~]"  # CSI
+    rb"|\x1b[()*+][A-Za-z0-9]"  # charset designation, e.g. ESC ( B
+    rb"|\x1b[@-Z\\-_]"  # single-char escapes
+    rb"|\x1b[=>78]"  # keypad mode, save/restore cursor
+    rb"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"  # stray control bytes, not \t \n \r
+)
+
+
+def strip_ansi(data: bytes) -> bytes:
+    return _ANSI.sub(b"", data)
+
+
+# Sequences that a renderer has to act on rather than discard.
+_CSI = re.compile(rb"\x1b\[([0-?]*)([ -/]*)([@-~])")
+_SKIP = re.compile(
+    rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC ... BEL / ST
+    rb"|\x1b[P^_][^\x1b]*\x1b\\"  # DCS/PM/APC ... ST
+    rb"|\x1b[()*+][A-Za-z0-9]"  # charset designation
+    rb"|\x1b[=>78]"  # keypad, save/restore cursor
+    rb"|\x1b[@-Z\\-_]"  # remaining single-char escapes
+)
+
+
+def render(data: bytes) -> str:
+    """Reduce a byte stream to what the screen would actually show.
+
+    A terminal is not a log. Programs routinely write something, return to
+    column zero, and write over it — ble.sh's character-width probe paints a
+    row of CJK glyphs and erases them again during startup. Reading the raw
+    stream, that probe looks like output; on screen it never existed.
+
+    This models just enough of a terminal to tell those apart: carriage
+    return, backspace, erase-in-line and erase-in-display, and cursor motion
+    in both axes.
+
+    Vertical motion is not optional. ble.sh draws the input line, moves the
+    cursor back up over a two-line prompt, and redraws — so a renderer that
+    only understood \\r and \\n would scatter each redraw onto a fresh row and
+    lose the line the operator is actually typing.
+    """
+    lines: list[list[str]] = [[]]
+    row, col = 0, 0
+
+    def ensure(r: int) -> None:
+        while len(lines) <= r:
+            lines.append([])
+
+    def put(ch: str) -> None:
+        nonlocal col
+        ensure(row)
+        line = lines[row]
+        while len(line) < col:
+            line.append(" ")
+        if col < len(line):
+            line[col] = ch
+        else:
+            line.append(ch)
+        col += 1
+
+    i = 0
+    text = data
+    while i < len(text):
+        byte = text[i : i + 1]
+
+        if byte == b"\x1b":
+            m = _CSI.match(text, i)
+            if m:
+                params, _, final = m.group(1), m.group(2), m.group(3)
+                i = m.end()
+                parts = params.split(b";") if params else []
+                try:
+                    n = int(parts[0]) if parts and parts[0].isdigit() else 0
+                except ValueError:
+                    n = 0
+                ensure(row)
+                if final == b"K":  # erase in line
+                    line = lines[row]
+                    if n == 0:
+                        del line[col:]
+                    elif n == 1:
+                        for j in range(min(col + 1, len(line))):
+                            line[j] = " "
+                    else:
+                        line.clear()
+                elif final == b"J":  # erase in display
+                    if n == 0:
+                        del lines[row][col:]
+                        del lines[row + 1 :]
+                    elif n == 1:
+                        for r in range(row):
+                            lines[r] = []
+                        for j in range(min(col + 1, len(lines[row]))):
+                            lines[row][j] = " "
+                    else:
+                        lines.clear()
+                        lines.append([])
+                        row, col = 0, 0
+                elif final == b"D":  # cursor back
+                    col = max(0, col - max(1, n))
+                elif final == b"C":  # cursor forward
+                    col += max(1, n)
+                elif final == b"G" or final == b"`":  # cursor to column
+                    col = max(0, n - 1)
+                elif final == b"A":  # cursor up
+                    row = max(0, row - max(1, n))
+                elif final == b"B":  # cursor down
+                    row += max(1, n)
+                    ensure(row)
+                elif final == b"E":  # cursor next line, column 0
+                    row += max(1, n)
+                    col = 0
+                    ensure(row)
+                elif final == b"F":  # cursor previous line, column 0
+                    row = max(0, row - max(1, n))
+                    col = 0
+                elif final == b"d":  # line position absolute
+                    row = max(0, n - 1)
+                    ensure(row)
+                elif final in (b"H", b"f"):  # cursor position
+                    row = max(0, n - 1)
+                    try:
+                        col = max(0, int(parts[1]) - 1) if len(parts) > 1 and parts[1].isdigit() else 0
+                    except ValueError:
+                        col = 0
+                    ensure(row)
+                continue
+
+            m = _SKIP.match(text, i)
+            if m:
+                i = m.end()
+                continue
+            i += 1
+            continue
+
+        if byte == b"\r":
+            col = 0
+            i += 1
+            continue
+        if byte == b"\n":
+            row += 1
+            ensure(row)
+            i += 1
+            continue
+        if byte == b"\b":
+            col = max(0, col - 1)
+            i += 1
+            continue
+        if byte < b"\x20" or byte == b"\x7f":
+            i += 1
+            continue
+
+        # Decode one UTF-8 character.
+        length = 1
+        b0 = text[i]
+        if b0 >= 0xF0:
+            length = 4
+        elif b0 >= 0xE0:
+            length = 3
+        elif b0 >= 0xC0:
+            length = 2
+        chunk = text[i : i + length]
+        put(chunk.decode("utf-8", errors="replace"))
+        i += length
+
+    return "\n".join("".join(line).rstrip() for line in lines)
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--send", action="append", default=[], dest="actions_send")
+    p.add_argument("--wait", action="append", default=[], dest="actions_wait")
+    p.add_argument("--expect", action="append", default=[])
+    p.add_argument("--reject", action="append", default=[])
+    p.add_argument("--timeout", type=float, default=15.0)
+    p.add_argument("--cols", type=int, default=100)
+    p.add_argument("--rows", type=int, default=30)
+    p.add_argument("--raw", action="store_true")
+    p.add_argument("--render", action="store_true")
+    p.add_argument("--quiet", action="store_true")
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    return p.parse_args()
+
+
+def ordered_actions(argv: list[str]) -> list[tuple[str, str]]:
+    """Recover --send/--wait ordering, which argparse discards.
+
+    Interleaving matters: "type, wait for the suggestion, press Right" is a
+    different test from "type, press Right, wait".
+    """
+    actions: list[tuple[str, str]] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--":
+            break
+        if argv[i] in ("--send", "--wait") and i + 1 < len(argv):
+            actions.append((argv[i][2:], argv[i + 1]))
+            i += 2
+            continue
+        i += 1
+    return actions
+
+
+def set_winsize(fd: int, rows: int, cols: int) -> None:
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def main() -> int:
+    args = parse_args()
+    if args.help or not args.command:
+        print(__doc__)
+        return 0
+
+    command = args.command
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        print("ptyrun: no command given", file=sys.stderr)
+        return 2
+
+    exe = shutil.which(command[0])
+    if exe is None:
+        print(f"ptyrun: command not found: {command[0]}", file=sys.stderr)
+        return 127
+
+    actions = ordered_actions(sys.argv[1:])
+
+    pid, fd = pty.fork()
+    if pid == 0:
+        # Child. A predictable environment matters more than inheriting the
+        # caller's: TERM decides whether ble.sh and kitty integration engage.
+        os.environ.setdefault("TERM", "xterm-256color")
+        os.environ["LANG"] = os.environ.get("LANG", "en_US.UTF-8")
+        os.environ["COLUMNS"] = str(args.cols)
+        os.environ["LINES"] = str(args.rows)
+        try:
+            os.execv(exe, command)
+        except OSError as exc:  # pragma: no cover - exec almost never fails here
+            os.write(2, f"ptyrun: exec failed: {exc}\n".encode())
+            os._exit(127)
+
+    set_winsize(fd, args.rows, args.cols)
+
+    captured = bytearray()
+    deadline = time.monotonic() + args.timeout
+    pending = list(actions)
+    next_action_at = time.monotonic()
+    exit_status: int | None = None
+
+    def drain(timeout: float) -> bool:
+        """Read whatever is available. False once the child's side is gone."""
+        try:
+            ready, _, _ = select.select([fd], [], [], timeout)
+        except (OSError, ValueError):
+            return False
+        if not ready:
+            return True
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError as exc:
+            # EIO is how a PTY reports "the other end closed".
+            if exc.errno in (errno.EIO, errno.EBADF):
+                return False
+            raise
+        if not chunk:
+            return False
+        captured.extend(chunk)
+        return True
+
+    alive = True
+    while alive and time.monotonic() < deadline:
+        now = time.monotonic()
+        if pending and now >= next_action_at:
+            kind, value = pending.pop(0)
+            if kind == "wait":
+                next_action_at = now + float(value)
+            else:
+                payload = value.encode().decode("unicode_escape").encode("latin-1")
+                try:
+                    os.write(fd, payload)
+                except OSError:
+                    alive = False
+                    break
+                next_action_at = now
+            continue
+
+        # Once every action has been delivered, keep reading until the child
+        # exits or the deadline passes.
+        alive = drain(0.05)
+        if not pending:
+            waited, status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                exit_status = status
+                # Drain anything written just before exit.
+                for _ in range(20):
+                    if not drain(0.02):
+                        break
+                break
+
+    if exit_status is None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            _, exit_status = os.waitpid(pid, 0)
+        except ChildProcessError:
+            exit_status = 0
+
+    os.close(fd)
+
+    raw = bytes(captured)
+    if args.render:
+        decoded = render(raw)
+    elif args.raw:
+        decoded = raw.decode("utf-8", errors="replace")
+    else:
+        decoded = strip_ansi(raw).decode("utf-8", errors="replace")
+
+    if not args.quiet:
+        sys.stdout.write(decoded)
+        if decoded and not decoded.endswith("\n"):
+            sys.stdout.write("\n")
+
+    failed = False
+    # Assertions run against the same view the caller asked to see, so an
+    # --expect that matches what is printed cannot fail, and vice versa.
+    haystack = decoded
+    for want in args.expect:
+        if want not in haystack:
+            print(f"ptyrun: MISSING expected text: {want!r}", file=sys.stderr)
+            failed = True
+    for unwanted in args.reject:
+        if unwanted in haystack:
+            print(f"ptyrun: FOUND rejected text: {unwanted!r}", file=sys.stderr)
+            failed = True
+
+    if failed:
+        return 1
+    if args.expect or args.reject:
+        return 0
+    return os.waitstatus_to_exitcode(exit_status) if exit_status is not None else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

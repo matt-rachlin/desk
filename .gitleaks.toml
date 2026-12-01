@@ -1,0 +1,10 @@
+# Reviewed false positives: synthetic values in tests and a type annotation, not credentials.
+title = "desk reviewed false positives"
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The made-up bearer token in red-pencil-terminal's history-filter test."
+targetRules = ["curl-auth-header"]
+paths = ['''^red-pencil-terminal/tests/bats/shell\.bats$''']
+regexes = ['''sk-abc123''']

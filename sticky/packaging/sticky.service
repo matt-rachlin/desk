@@ -1,0 +1,14 @@
+[Unit]
+Description=Sticky note shared with Claude
+Documentation=https://github.com/local/sticky
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/sticky
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

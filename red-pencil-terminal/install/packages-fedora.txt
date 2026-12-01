@@ -1,0 +1,44 @@
+# Fedora packages installed with dnf.
+#
+# One package per line; blank lines and # comments are ignored.
+# Everything here is signed and version-managed by Fedora, which is why these
+# entries carry no checksum in manifest.toml. Components Fedora does not ship
+# (starship, carapace, mise, Maple Mono NF) are pinned and checksum-verified
+# there instead.
+
+# --- required (SPEC §5.1) ---
+bash
+kitty
+atuin
+bash-completion
+fzf
+zoxide
+less
+man-db
+ripgrep
+fd-find
+bat
+eza
+git-delta
+jq
+wl-clipboard
+# SPEC §5.1 asks for "tealdeer or an equivalent tldr client". This box already
+# has Fedora's `tldr`, and the two packages both own /usr/bin/tldr, so
+# installing tealdeer would fail the whole transaction on a file conflict.
+tldr
+
+# --- recommended (SPEC §5.2) ---
+direnv
+yazi
+trash-cli
+hyperfine
+btop
+duf
+procs
+
+# --- test and lint tooling (SPEC §30.1, §30.2, §30.5) ---
+bats
+ShellCheck
+# strace backs the acceptance test that shell startup opens no socket
+# (SPEC §26.2, §30.5). Without it that guarantee is asserted, not measured.
+strace

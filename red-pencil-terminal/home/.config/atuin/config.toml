@@ -1,0 +1,98 @@
+# Atuin — local-first shell history (SPEC §11).
+#
+# No account, no sync, no update check. Nothing in this file causes a network
+# connection, which is what makes the no-outbound-socket guarantee in SPEC
+# §26.2 hold for a shell that has Atuin loaded.
+#
+# Verified against atuin 18.12.1. Two settings SPEC §11.1 asks for do not
+# exist in this release and are noted where they would have gone.
+
+# --- local only ------------------------------------------------------------
+auto_sync = false
+update_check = false
+
+# Enter inserts the selected command for review; it never runs it. This is
+# the single most important setting in the file (SPEC §3.3, Appendix B).
+enter_accept = false
+
+# A git repository is one workspace: history from any subdirectory of a repo
+# is one context (SPEC §22.4).
+workspaces = true
+
+# SPEC §11.1 specifies search_mode = "daemon-fuzzy". Atuin 18.12.1 rejects
+# that value outright — the accepted set is prefix, fulltext, fuzzy, skim —
+# and the whole config fails to load, which takes the shell's history with it.
+# "fuzzy" is the closest supported behavior; the daemon is configured below
+# and serves this search regardless of the mode name.
+search_mode = "fuzzy"
+
+filter_mode = "global"
+filter_mode_shell_up_key_binding = "workspace"
+
+# --- interface -------------------------------------------------------------
+style = "compact"
+inline_height = 18
+inline_height_shell_up_key_binding = 10
+show_preview = true
+max_preview_height = 4
+show_help = true
+show_tabs = false
+
+# Keep the interface honest about time.
+keymap_mode = "emacs"
+
+# --- privacy ---------------------------------------------------------------
+# Atuin's own secret detection, plus explicit patterns below. Both run before
+# a command is written, so a filtered command never reaches the database
+# (SPEC §11.3).
+secrets_filter = true
+
+# Assignments and flags that carry credentials. Deliberately anchored on the
+# assignment or the flag rather than on the bare word, so that ordinary
+# commands mentioning "secret" or "token" — `git log --grep=token`, editing a
+# file called secrets.md — are still recorded. A filter that swallows normal
+# work teaches the operator to distrust their history.
+history_filter = [
+  "(?i)(password|passwd|api[_-]?key|access[_-]?token|secret|credential)\\s*[=:]\\s*\\S",
+  "(?i)--(password|passwd|api-key|token|secret)(=|\\s+)\\S",
+  "(?i)authorization:\\s*bearer\\s+\\S",
+  "(?i)\\b(AWS|GITHUB|OPENAI|ANTHROPIC)_[A-Z_]*(KEY|TOKEN|SECRET)\\s*=",
+  "^\\s*cs\\s+(set|grab)\\s",
+]
+
+# Directories whose commands are not recorded at all.
+cwd_filter = [
+  "^/home/[^/]+/\\.ssh($|/)",
+  "^/home/[^/]+/\\.gnupg($|/)",
+  "^/home/[^/]+/\\.password-store($|/)",
+  "^/home/[^/]+/\\.local/share/keyrings($|/)",
+  "^/run/user/[0-9]+/secrets($|/)",
+]
+
+# --- search ranking (SPEC §9.2) --------------------------------------------
+[search]
+# Contexts Ctrl+R cycles through, in order.
+filters = ["workspace", "directory", "session", "host", "global"]
+
+# Recency and frecency outweigh raw frequency: a command run twice yesterday
+# in this repository is a better guess than one run fifty times last year.
+frequency_score_multiplier = 0.8
+recency_score_multiplier = 2.0
+frecency_score_multiplier = 3.0
+
+# --- daemon ----------------------------------------------------------------
+# The daemon keeps the database open so that each keystroke-driven suggestion
+# query is a socket round trip rather than a fresh sqlite open. autostart is
+# off because a systemd user unit owns the lifecycle — a daemon spawned
+# unpredictably by whichever shell happened to start first is a daemon nobody
+# can restart (SPEC §11.1).
+[daemon]
+enabled = true
+systemd_socket = false
+
+# --- AI --------------------------------------------------------------------
+# SPEC §11.2 and §23.4 configure Atuin's AI features and its `?` binding.
+# Atuin 18.12.1 has neither: `atuin init bash --help` offers only
+# --disable-ctrl-r and --disable-up-arrow, and there is no [ai] section to
+# harden. Nothing is disabled here because there is nothing to disable.
+# Explicit AI assistance is provided by shell-ai instead (SPEC §23).

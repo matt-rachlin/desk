@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Sticky
+Comment=Claude companion sticky note
+Exec=sticky
+Icon=sticky
+Terminal=false
+Type=Application
+Categories=Utility;
+StartupWMClass=dev.local.Sticky
